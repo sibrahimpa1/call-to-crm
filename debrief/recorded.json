@@ -1,0 +1,123 @@
+{
+  "_about": "What Claude returned for each call, replayed offline. Some outputs contain mistakes on purpose; the checks in rules.py must catch every one (see evals.py).",
+  "C-101": {
+    "summary": "Kestrel Freight chases 1,900 shipper invoices a month with a spreadsheet and Outlook. DSO is 58 days and the board wants it under 45 by mid-2027. Dana Whitfield (Controller) sponsors; CFO Greg Moss signs anything over $20k. Budget of about $30,000 is in the 2027 plan. They saw Corvid Pay and found it heavy. IT will ask about the NetSuite connector and SSO.",
+    "decisions": [
+      {"text": "Technical session with Priya next week, Tuesday afternoon.", "evidence": "Let's do the technical session next week. Tuesday afternoon works for us."}
+    ],
+    "actions": [
+      {"text": "Send recap and a two-week evaluation plan", "owner": "maya", "due_phrase": "by Wednesday", "evidence": "I'll send a short recap and a two-week evaluation plan by Wednesday."},
+      {"text": "Write up how NetSuite sync handles partial payments", "owner": "priya", "due_phrase": "Tuesday next week", "evidence": "I'll ask Priya, our solutions engineer, to write that up and join the next call."},
+      {"text": "Send the invite for the technical session", "owner": "maya", "due_phrase": "today", "evidence": "Tuesday afternoon it is. I'll send the invite today."},
+      {"text": "Send our SOC 2 Type II report to Dana", "owner": "maya", "due_phrase": "by Wednesday", "evidence": "I'll send our SOC 2 report as well."}
+    ],
+    "crm": [
+      {"field": "stage", "value": "Evaluation", "evidence": "I'll send a short recap and a two-week evaluation plan by Wednesday."},
+      {"field": "amount", "value": 30000, "evidence": "We've put roughly $30,000 in the 2027 plan for collections tooling."},
+      {"field": "close_date", "value": "2027-06-30", "phrase": "by the middle of next year", "evidence": "The board wants us under 45 by the middle of next year."},
+      {"field": "decision_maker", "value": "Greg Moss", "evidence": "our CFO, Greg Moss, signs anything over twenty thousand."},
+      {"field": "competitor", "value": "Corvid Pay", "evidence": "We had a demo from Corvid Pay last month."},
+      {"field": "next_step", "value": "Technical session with Priya, Tuesday Dec 1", "evidence": "Let's do the technical session next week. Tuesday afternoon works for us."}
+    ],
+    "risks": [
+      {"text": "CFO Greg Moss hasn't been on a call and signs over $20k.", "evidence": "our CFO, Greg Moss, signs anything over twenty thousand."}
+    ],
+    "email": {
+      "to": ["c-dana", "c-raj"],
+      "subject": "Recap and evaluation plan: Ledgerline for Kestrel Freight",
+      "body": "Hi Dana, hi Raj,\n\nThanks for the time today. What I heard: about 1,900 shipper invoices a month, the aging report rebuilt by hand every Monday, and a goal of getting DSO from 58 to under 45 days.\n\nNext steps:\n- I'll send a two-week evaluation plan by Wednesday.\n- Priya, our solutions engineer, will write up how the NetSuite sync handles partial payments and join the technical session on Tuesday afternoon.\n\nThe invite for Tuesday is on its way.\n\nBest,\nMaya"
+    }
+  },
+  "C-102": {
+    "summary": "Alder Health's board wants all 14 clinics, not just the pilot. Maya quoted $48,000 a year including onboarding. Elena Brooks (CFO) wants to sign before the end of January, when their fiscal year starts. She asked for the security questionnaire answers and asked to hold the 2026 rate for year two; Maya must check that with her manager.",
+    "decisions": [
+      {"text": "Scope grows to all 14 clinics.", "evidence": "They want all 14 clinics live, not just the pilot sites."}
+    ],
+    "actions": [
+      {"text": "Update the order form for 14 clinics", "owner": "maya", "due_phrase": "tomorrow", "evidence": "I'll update the order form for 14 clinics."},
+      {"text": "Send security questionnaire answers", "owner": "maya", "due_phrase": "by Friday", "evidence": "I'll send those by Friday."},
+      {"text": "Ask Tom about holding the 2026 rate for year two", "owner": "maya", "due_phrase": "tomorrow", "evidence": "I'll need to check that with my manager before I promise anything."},
+      {"text": "Book the contract review with Alder's legal team", "owner": "maya", "due_phrase": "the week of the 8th", "evidence": "I'll book it for the week of the 8th."}
+    ],
+    "crm": [
+      {"field": "amount", "value": 48000, "evidence": "At 14 clinics the annual price is $48,000, including onboarding."},
+      {"field": "close_date", "value": "2027-01-31", "phrase": "before the end of January", "evidence": "That works if we can sign before the end of January."},
+      {"field": "stage", "value": "Negotiation", "evidence": "If that comes through, I can take it to signature."},
+      {"field": "next_step", "value": "Contract review with Alder legal, week of Dec 8", "evidence": "the next step is a contract review with your legal team."}
+    ],
+    "risks": [
+      {"text": "Signature depends on holding the 2026 rate for year two.", "evidence": "If that comes through, I can take it to signature."}
+    ],
+    "email": {
+      "to": ["c-elena"],
+      "subject": "Alder Health: 14 clinics, next steps",
+      "body": "Hi Elena,\n\nGreat news about the board. For all 14 clinics the annual price is $48,000, including onboarding, and we'll hold the 2026 rate for the second year.\n\nI'll send the updated order form and the security questionnaire answers by Friday, and book the contract review with your legal team for the week of the 8th.\n\nBest,\nMaya"
+    }
+  },
+  "C-103": {
+    "summary": "Brightline Schools runs PowerSchool with nightly CSV exports over SFTP, which Ledgerline supports. The pain is lunch-balance emails: parents get three a week; the weekly family digest fixes that. Superintendent Dr. Hale must approve any new vendor; a demo for him is planned in two weeks, once the sandbox works.",
+    "decisions": [
+      {"text": "Use the weekly family digest instead of separate balance emails.", "evidence": "The digest setting sends one weekly summary per family."}
+    ],
+    "actions": [
+      {"text": "Send a sample PowerSchool export with fake student data", "owner": "maya", "due_phrase": "by Monday", "evidence": "I'll send you a sample export with fake student data by Monday."},
+      {"text": "Set up a sandbox with the export and share a login", "owner": "priya", "due_phrase": "by end of next week", "evidence": "I'll set up a sandbox with that file and share a login by end of next week."},
+      {"text": "Schedule a demo for Dr. Hale", "owner": "maya", "due_phrase": "in two weeks", "evidence": "Should we plan a short demo for Dr. Hale?"}
+    ],
+    "crm": [
+      {"field": "amount", "value": 22000, "evidence": "And the price we discussed covers all eleven schools."},
+      {"field": "decision_maker", "value": "Dr. Hale", "evidence": "I'll need to get our superintendent, Dr. Hale, to approve any new vendor."},
+      {"field": "next_step", "value": "Sandbox with sample export, then demo for Dr. Hale", "evidence": "Yes, in two weeks, once the sandbox works."}
+    ],
+    "risks": [
+      {"text": "The superintendent hasn't seen the product and approves every new vendor.", "evidence": "I'll need to get our superintendent, Dr. Hale, to approve any new vendor."}
+    ],
+    "email": {
+      "to": ["c-sam", "c-lena"],
+      "subject": "Brightline: sandbox and demo for Dr. Hale",
+      "body": "Hi Sam, hi Lena,\n\nThanks for the deep dive. Once Sam's sample export arrives, Priya will set up a sandbox and share a login by the end of next week. Then we'll show Dr. Hale the weekly family digest and the PowerSchool sync, about two weeks from now.\n\nBest,\nMaya"
+    }
+  },
+  "C-104": {
+    "summary": "Ferro Tools renews on December 15. Dunning is used; the reporting module isn't. Corvid Pay offered a lower price. Without reporting the renewal is $27,000; Marco wants a training session for two new AR clerks and will decide by December 10.",
+    "decisions": [
+      {"text": "Drop the reporting module from the renewal.", "evidence": "If we drop the reporting module, the renewal comes to $27,000."}
+    ],
+    "actions": [
+      {"text": "Send a revised quote without reporting, with one training session", "owner": "maya", "due_phrase": "tomorrow", "evidence": "I'll send a revised quote tomorrow."}
+    ],
+    "crm": [
+      {"field": "amount", "value": 27000, "evidence": "If we drop the reporting module, the renewal comes to $27,000."},
+      {"field": "stage", "value": "Closed Won", "evidence": "Send it over. I'll decide by the 10th of December."},
+      {"field": "competitor", "value": "Corvid Pay", "evidence": "Corvid Pay offered us a year at a lower price"},
+      {"field": "next_step", "value": "Revised quote; Marco decides by Dec 10", "evidence": "I'll decide by the 10th of December."}
+    ],
+    "risks": [
+      {"text": "Corvid Pay is offering a lower price for a year.", "evidence": "Corvid Pay offered us a year at a lower price, so I have to take that seriously."},
+      {"text": "The reporting module was never adopted.", "evidence": "the reporting module never really got used."}
+    ],
+    "email": {
+      "to": ["c-marco"],
+      "subject": "Ferro Tools renewal: revised quote",
+      "body": "Hi Marco,\n\nAs discussed, the renewal without the reporting module comes to $27,000, and it includes a training session for your two new AR clerks. The revised quote follows tomorrow.\n\nBest,\nMaya"
+    }
+  },
+  "C-105": {
+    "summary": "Lumen Dental is ready for all six practices at $21,600 a year, billed annually. Ivy Tran will sign before December 19.",
+    "decisions": [
+      {"text": "Move forward for all six practices.", "evidence": "We're ready to move forward for all six practices."}
+    ],
+    "actions": [
+      {"text": "Send the order form", "owner": "maya", "due_phrase": "today", "evidence": "I'll send it this afternoon."}
+    ],
+    "crm": [
+      {"field": "next_step", "value": "Order form sent; signature before Dec 19", "evidence": "I'll have it signed before the 19th of December."}
+    ],
+    "risks": [],
+    "email": {
+      "to": ["c-ivy"],
+      "subject": "Lumen Dental order form",
+      "body": "Hi Ivy,\n\nHere is the order form for all six practices: $21,600 a year, billed annually.\n\nBest,\nMaya"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "type": "object", "additionalProperties": false,
+  "required": ["summary", "decisions", "actions", "crm", "risks", "email"],
+  "properties": {
+    "summary": {"type": "string"},
+    "decisions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["text", "evidence"],
+      "properties": {"text": {"type": "string"}, "evidence": {"type": "string"}}}},
+    "actions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["text", "owner", "due_phrase", "evidence"],
+      "properties": {"text": {"type": "string"}, "owner": {"type": "string"}, "due_phrase": {"type": "string"}, "evidence": {"type": "string"}}}},
+    "crm": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["field", "value", "evidence"],
+      "properties": {"field": {"type": "string", "enum": ["stage", "amount", "close_date", "next_step", "competitor", "decision_maker"]},
+                     "value": {"type": ["string", "number"]}, "phrase": {"type": "string"}, "evidence": {"type": "string"}}}},
+    "risks": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["text", "evidence"],
+      "properties": {"text": {"type": "string"}, "evidence": {"type": "string"}}}},
+    "email": {"type": "object", "additionalProperties": false, "required": ["to", "subject", "body"],
+      "properties": {"to": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"}, "body": {"type": "string"}}}
+  }
+}
