@@ -1,0 +1,47 @@
+"""Builds site/index.html. Every proposal, check and the synced call in the page come from
+the same Python desk the tests run; web/rules.js re-checks edits in the browser and is
+kept identical to rules.py by tests/test_parity.py."""
+import json
+import re
+from pathlib import Path
+
+from . import evals
+from .data import CONTACTS, DEALS, RULES, STAGES, TEAM, TODAY
+from .desk import RECORDED, Desk
+from .rules import GATED
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+
+
+def seeded():
+    d = Desk()
+    d.accept_clean("C-105", "maya")
+    d.sync("C-105", "maya", at="2026-11-20T15:40")
+    return d
+
+
+def payload():
+    d = seeded()
+    calls = []
+    for cid, e in d.calls.items():
+        c = e["call"]
+        calls.append({"id": cid, "deal": c["deal"], "title": c["title"], "at": c["at"], "duration": c["duration"], "source": c["source"],
+                      "speakers": c["speakers"], "failed": c.get("failed"), "lines": e.get("lines", []), "redacted": e["redacted"],
+                      "stats": e.get("stats"), "items": e["items"], "status": e["status"], "synced": e["synced"], "rev": e["rev"],
+                      "summary": RECORDED.get(cid, {}).get("summary")})
+    return {"today": TODAY, "team": TEAM, "contacts": CONTACTS, "deals": DEALS, "crm": d.crm.deals, "stages": STAGES, "rules": RULES,
+            "gated": GATED, "calls": calls, "tasks": d.tasks.tasks, "drafts": d.mail.drafts, "notes": d.crm.notes, "log": d.log,
+            "evals": evals.run()}
+
+
+def build(out=ROOT / "site" / "index.html"):
+    html = (WEB / "index.html").read_text()
+    data = json.dumps(payload(), separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    for key, val in (("/*CSS*/", (WEB / "style.css").read_text()), ("/*DATA*/", "window.DEBRIEF = " + data + ";"),
+                     ("/*RULES*/", (WEB / "rules.js").read_text()), ("/*APP*/", (WEB / "app.js").read_text())):
+        html = html.replace(key, val)
+    assert not re.search(r"<script[^>]+src=|<link[^>]+href=\"http", html), "the demo page must be self-contained"
+    Path(out).parent.mkdir(exist_ok=True)
+    Path(out).write_text(html)
+    return str(Path(out).relative_to(ROOT))

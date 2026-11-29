@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Debrief · sales calls to CRM</title>
+<meta name="description" content="Sales call transcripts become CRM updates, tasks and a follow-up draft. Claude proposes; code checks every item against the call; the rep and manager approve; sync is idempotent and read back.">
+<style>/* Debrief: warm paper, coral for our side of the call, teal for the customer's. */
+:root{
+  --bg:#f6f3ef; --paper:#fffdfb; --ink:#211c18; --ink2:#4a423b; --mute:#7c7168; --faint:#a89d93; --line:#e8e1d9; --line2:#f0ebe5; --sunk:#f1ece6;
+  --ours:#e4572e; --ours-soft:#fde8e1; --theirs:#0e7c7b; --theirs-soft:#dcf1ef;
+  --ok:#2f7d4f; --ok-soft:#e1f3e7; --bad:#c2362b; --bad-soft:#fbe3e0; --warn:#b7791f; --warn-soft:#fbf0d9; --mgr:#6b46c1; --mgr-soft:#ede7fb;
+  --serif:Georgia,"Iowan Old Style","Times New Roman",serif; --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif; --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+  --r:14px; --sh:0 1px 2px rgba(33,28,24,.06),0 0 0 1px rgba(33,28,24,.06); --sh2:0 18px 40px -18px rgba(33,28,24,.35),0 0 0 1px rgba(33,28,24,.07);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--ours);outline-offset:2px;border-radius:6px}
+#banner{background:var(--ink);color:#f6f3ef;font-size:12.5px;text-align:center;padding:6px 12px}
+#banner a{color:#ffb49c}
+#top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:22px;padding:12px 28px;background:rgba(246,243,239,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:9px;text-decoration:none;font:700 20px var(--serif);letter-spacing:-.01em}
+.logo .mk{width:30px;height:30px;border-radius:50%;background:conic-gradient(var(--ours) 0 37%,var(--theirs) 0);display:grid;place-items:center;color:#fff;font:700 15px var(--sans)}
+#nav{display:flex;gap:4px}
+#nav a{text-decoration:none;padding:7px 12px;border-radius:999px;color:var(--mute);font-weight:600}
+#nav a.on{background:var(--ink);color:#fff}
+#apcount:not(:empty){display:inline-block;min-width:18px;padding:0 5px;margin-left:3px;border-radius:9px;background:var(--mgr);color:#fff;font-size:11px;text-align:center}
+#nav a.on #apcount{background:#fff;color:var(--mgr)}
+.who{margin-left:auto;display:flex;align-items:center;gap:6px;background:var(--paper);border-radius:999px;padding:4px;box-shadow:var(--sh)}
+.who button{border:0;background:none;border-radius:999px;padding:5px 12px 5px 5px;display:flex;gap:7px;align-items:center;color:var(--mute);font-weight:600;font-size:13px}
+.who button.on{background:var(--sunk);color:var(--ink)}
+.av{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;background:var(--ours)}
+.av.mgr{background:var(--mgr)}
+main{padding:26px 28px 90px;max-width:1380px;margin:0 auto}
+h1{font:700 32px/1.15 var(--serif);letter-spacing:-.02em;margin:0}
+h2{font:700 19px/1.3 var(--serif);margin:0}
+.sub{color:var(--mute);margin:6px 0 0}
+.pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.review{background:var(--ours-soft);color:#9c3416}.pill.manager{background:var(--mgr-soft);color:var(--mgr)}.pill.ready{background:var(--theirs-soft);color:var(--theirs)}
+.pill.synced{background:var(--ok-soft);color:var(--ok)}.pill.failed{background:var(--sunk);color:var(--mute)}
+.btn{border:0;border-radius:10px;padding:8px 14px;font-weight:700;background:var(--sunk);color:var(--ink2)}
+.btn:hover{background:var(--line)}
+.btn.primary{background:var(--ink);color:#fff}.btn.primary:hover{background:#3b332d}
+.btn.go{background:var(--ok);color:#fff}.btn.no{background:var(--paper);color:var(--bad);box-shadow:inset 0 0 0 1px var(--line)}
+.btn.mgr{background:var(--mgr);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.sm{padding:5px 10px;font-size:12.5px;border-radius:8px}
+.kbd{font:11px var(--mono);background:var(--sunk);border-radius:4px;padding:1px 5px;color:var(--mute)}
+/* calls: the week */
+.tally{display:flex;gap:10px;margin:18px 0 22px;flex-wrap:wrap}
+.tally div{background:var(--paper);border-radius:12px;box-shadow:var(--sh);padding:10px 14px;min-width:130px}
+.tally b{display:block;font:700 24px var(--serif)}
+.tally span{font-size:12px;color:var(--mute)}
+.week{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.day h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);margin:0 0 8px;font-weight:700}
+.day h3 b{color:var(--ink)}
+.day.today h3{color:var(--ours)}
+.cc{display:block;text-decoration:none;background:var(--paper);border-radius:var(--r);box-shadow:var(--sh);padding:12px 13px;margin-bottom:10px;transition:.15s}
+.cc:hover{box-shadow:var(--sh2);transform:translateY(-1px)}
+.cc .t{font:600 13px var(--sans);color:var(--mute)}
+.cc h4{margin:2px 0 6px;font:700 15.5px/1.25 var(--serif)}
+.cc .bar{height:6px;border-radius:3px;display:flex;overflow:hidden;margin:8px 0;background:var(--sunk)}
+.cc .flags{display:flex;gap:8px;font-size:12px;color:var(--mute);margin-top:6px;flex-wrap:wrap}
+.flag{display:inline-flex;align-items:center;gap:4px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.empty-day{border:1.5px dashed var(--line);border-radius:var(--r);padding:14px;color:var(--faint);font-size:12.5px;text-align:center}
+.cols2{display:grid;grid-template-columns:1.2fr 1fr;gap:18px;margin-top:26px}
+.card{background:var(--paper);border-radius:var(--r);box-shadow:var(--sh);padding:16px 18px}
+.list{margin:10px 0 0;padding:0;list-style:none}
+.list li{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line2);font-size:13.5px}
+.list li:first-child{border-top:0}
+.list .when{margin-left:auto;font-size:12px;color:var(--mute);white-space:nowrap}
+.list .when.late{color:var(--bad);font-weight:700}
+/* call workspace */
+.callhead{display:flex;align-items:flex-start;gap:16px;margin-bottom:16px}
+.callhead .meta{color:var(--mute);font-size:13px;margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.back{text-decoration:none;color:var(--mute);font-weight:600;font-size:13px}
+.ws{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:18px;align-items:start}
+.tx{background:var(--paper);border-radius:var(--r);box-shadow:var(--sh);overflow:hidden}
+.sumbox{padding:16px 20px;border-bottom:1px solid var(--line2)}
+.sumbox .lbl,.lbl{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.sumbox p{margin:6px 0 0;font:15px/1.6 var(--serif);color:var(--ink2)}
+.timeline{padding:14px 20px 12px;border-bottom:1px solid var(--line2)}
+.tl{position:relative;height:30px;display:flex;border-radius:7px;overflow:hidden;background:var(--sunk);margin:8px 0 6px;cursor:pointer}
+.tl i{display:block;height:100%;border-right:1px solid rgba(255,255,255,.6)}
+.tl i.o{background:var(--ours)}.tl i.c{background:var(--theirs)}
+.tl i.hl{box-shadow:inset 0 0 0 2px var(--ink)}
+.marks{position:relative;height:14px}
+.marks b{position:absolute;top:0;width:10px;height:10px;margin-left:-5px;border-radius:2px;transform:rotate(45deg);background:var(--ink);cursor:pointer}
+.marks b.block{background:var(--bad)}.marks b.ok{background:var(--ok)}
+.talk{display:flex;gap:16px;font-size:12.5px;color:var(--mute);flex-wrap:wrap}
+.talk b{color:var(--ink)}
+.redact{margin:0 20px 0;padding:8px 12px;border-radius:9px;background:var(--warn-soft);color:#7a5210;font-size:12.5px;margin-top:12px}
+.lines{max-height:calc(100vh - 330px);overflow:auto;padding:8px 8px 14px}
+.ln{display:grid;grid-template-columns:44px 120px minmax(0,1fr);gap:10px;padding:8px 12px;border-radius:10px;scroll-margin:120px}
+.ln .ts{font:12px var(--mono);color:var(--faint);padding-top:2px}
+.ln .sp{font-weight:700;font-size:13px;display:flex;gap:6px;align-items:baseline}
+.ln .sp.o{color:var(--ours)}.ln .sp.c{color:var(--theirs)}
+.ln .tt{font:15px/1.55 var(--serif)}
+.ln.ev{background:#fff7f3}
+.ln.focus{background:var(--ours-soft);box-shadow:inset 3px 0 0 var(--ours)}
+.ln .tags{grid-column:3;display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.ln .tags span{font-size:11px;font-weight:600;background:var(--sunk);color:var(--ink2);border-radius:6px;padding:1px 6px;cursor:pointer}
+.red{font:600 12px var(--sans);background:var(--warn-soft);color:#7a5210;border-radius:5px;padding:1px 6px}
+.db{position:sticky;top:76px}
+.dbscroll{max-height:calc(100vh - 200px);overflow:auto;padding-right:4px}
+.sec{margin-bottom:16px}
+.sec>h3{font:700 12px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--mute);margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.sec>h3 em{font-style:normal;font-weight:600;text-transform:none;letter-spacing:0;color:var(--faint)}
+.it{background:var(--paper);border-radius:12px;box-shadow:var(--sh);padding:11px 13px;margin-bottom:8px;border-left:3px solid transparent;transition:.12s}
+.it.focus{box-shadow:0 0 0 2px var(--ink),var(--sh2)}
+.it.accepted{border-left-color:var(--ok)}.it.rejected{opacity:.55}.it.rejected .what{text-decoration:line-through}
+.it.awaiting_manager{border-left-color:var(--mgr)}
+.it.blocked{border-left-color:var(--bad)}
+.it .row{display:flex;gap:10px;align-items:flex-start}
+.it .what{flex:1;min-width:0}
+.it .fld{font-size:11.5px;font-weight:700;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.it .chg{font-size:15px;margin-top:1px}
+.it .chg s{color:var(--faint)}
+.it .chg b{font-weight:700}
+.it .ev{display:block;margin-top:6px;font:13px/1.45 var(--serif);color:var(--ink2);cursor:pointer;text-decoration:none}
+.it .ev:hover{color:var(--ours)}
+.it .ev small{font:11.5px var(--sans);color:var(--faint)}
+.it .acts{display:flex;gap:5px;flex-shrink:0}
+.ib{width:30px;height:30px;border-radius:8px;border:0;background:var(--sunk);display:grid;place-items:center;font-size:14px;font-weight:700}
+.ib.y:hover,.ib.y.on{background:var(--ok);color:#fff}.ib.n:hover,.ib.n.on{background:var(--bad);color:#fff}.ib.e:hover{background:var(--ink);color:#fff}
+.probs{margin:8px 0 0;padding:0;list-style:none}
+.probs li{font-size:12.5px;padding:4px 8px;border-radius:7px;margin-top:4px;display:flex;gap:7px}
+.probs li.block{background:var(--bad-soft);color:#8b231b}.probs li.conflict{background:var(--warn-soft);color:#7a5210}
+.probs li.fixed{background:var(--theirs-soft);color:#0b5958}.probs li.warn{background:var(--warn-soft);color:#7a5210}.probs li.info{background:var(--mgr-soft);color:var(--mgr)}
+.probs li i{font-style:normal;font-weight:800}
+.conf{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.state{font-size:12px;font-weight:700;margin-top:6px}
+.state.accepted{color:var(--ok)}.state.awaiting_manager{color:var(--mgr)}.state.rejected{color:var(--mute)}
+.editor{margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.editor input,.editor select,.mail textarea,.mail input{font:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;background:var(--sunk);border-radius:999px;padding:2px 9px 2px 3px;font-size:12px;font-weight:600}
+.chip .av{width:18px;height:18px;font-size:9px}
+.chip.cust .av{background:var(--theirs)}
+.mail{background:var(--paper);border-radius:12px;box-shadow:var(--sh);overflow:hidden}
+.mail .mh{padding:10px 13px;border-bottom:1px solid var(--line2);font-size:13px}
+.mail .mh div{display:flex;gap:8px;padding:2px 0}
+.mail .mh span{color:var(--faint);width:52px}
+.mail .body{padding:12px 13px;font:14px/1.6 var(--serif);white-space:pre-wrap}
+.mail textarea{width:100%;min-height:210px;border:0;border-radius:0;padding:12px 13px;font:14px/1.6 var(--serif);resize:vertical;outline:0}
+.mail .mf{display:flex;gap:6px;align-items:center;padding:8px 10px;background:var(--sunk);flex-wrap:wrap}
+.mail .mf .note{font-size:12px;color:var(--mute);margin-right:auto}
+.foot{position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 30%);padding:14px 0 4px}
+.foot .fb{background:var(--ink);color:#fff;border-radius:14px;padding:10px 12px 10px 16px;display:flex;gap:10px;align-items:center;box-shadow:var(--sh2)}
+.foot .prog{flex:1;font-size:13px}
+.foot .prog .pb{height:5px;border-radius:3px;background:#4b423c;margin-top:5px;overflow:hidden}
+.foot .prog .pb i{display:block;height:100%;background:#7ee0a1}
+.foot .btn{background:#3b332d;color:#fff}.foot .btn.go{background:var(--ok)}
+.receipt .step{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line2);font-size:13.5px}
+.receipt .step:first-child{border-top:0}
+.receipt .step i{font-style:normal;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800;flex-shrink:0;background:var(--ok-soft);color:var(--ok)}
+.receipt .step.retry i{background:var(--warn-soft);color:var(--warn)}
+.receipt .step.run i{background:var(--sunk);color:var(--mute);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.4}}
+.failbox{background:var(--paper);border-radius:var(--r);box-shadow:var(--sh);padding:40px;text-align:center;max-width:620px;margin:30px auto}
+.failbox .big{font:700 46px var(--serif);color:var(--faint)}
+/* approvals, rules, evals */
+.aq{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;background:var(--paper);border-radius:var(--r);box-shadow:var(--sh);padding:16px 18px;margin-bottom:12px;border-left:4px solid var(--mgr)}
+.aq .chg{font-size:18px;margin:4px 0}
+.aq blockquote{margin:8px 0 0;padding-left:12px;border-left:3px solid var(--line);font:14px/1.5 var(--serif);color:var(--ink2)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:18px}
+.stagepath{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.stagepath span{background:var(--sunk);border-radius:8px;padding:4px 10px;font-size:12.5px;font-weight:600}
+.stagepath span.mgr{background:var(--mgr-soft);color:var(--mgr)}
+.conn{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-top:1px solid var(--line2);font-size:13.5px}
+.conn:first-of-type{border-top:0}
+.tag{font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 7px;background:var(--sunk);color:var(--mute)}
+.tag.on{background:var(--ok-soft);color:var(--ok)}
+input[type=range]{width:100%}
+table.t{width:100%;border-collapse:collapse;font-size:13.5px}
+table.t th,table.t td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line2);vertical-align:top}
+table.t th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.yes{color:var(--ok);font-weight:700}.nope{color:var(--bad);font-weight:700}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;transition:.2s;pointer-events:none;z-index:50;max-width:90vw}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+@media (max-width:1000px){.ws,.cols2,.grid3{grid-template-columns:1fr}.week{grid-template-columns:1fr 1fr}.db{position:static}.lines,.dbscroll{max-height:none}#top{flex-wrap:wrap;padding:10px 16px}main{padding:18px 16px 80px}}
+</style>
+</head>
+<body>
+<div id="banner">Demo on synthetic data: a made-up seller, Ledgerline, and its week of sales calls. Model output is recorded and replayed. <a href="https://github.com/sibrahimpa1/call-to-crm">Source on GitHub</a></div>
+<header id="top">
+  <a class="logo" href="#calls"><span class="mk">D</span><span>Debrief</span></a>
+  <nav id="nav">
+    <a href="#calls" data-v="calls">Calls</a>
+    <a href="#approvals" data-v="approvals">Approvals <span id="apcount"></span></a>
+    <a href="#rules" data-v="rules">Rules</a>
+    <a href="#evals" data-v="evals">Evals</a>
+  </nav>
+  <div class="who" id="who"></div>
+</header>
+<main id="view"></main>
+<div id="toast" role="status"></div>
+<script>window.DEBRIEF = {"today":"2026-11-27","team":{"maya":{"name":"Maya Chen","title":"Account Executive","role":"ae","email":"maya@ledgerline.example"},"tom":{"name":"Tom Reyes","title":"Sales Manager","role":"manager","email":"tom@ledgerline.example"},"priya":{"name":"Priya Nair","title":"Solutions Engineer","role":"se","email":"priya@ledgerline.example"}},"contacts":{"c-dana":{"name":"Dana Whitfield","title":"Controller","company":"Kestrel Freight","email":"dana@kestrelfreight.example"},"c-raj":{"name":"Raj Patel","title":"AR Manager","company":"Kestrel Freight","email":"raj@kestrelfreight.example"},"c-elena":{"name":"Elena Brooks","title":"CFO","company":"Alder Health Clinics","email":"elena@alderhealth.example"},"c-sam":{"name":"Sam Okafor","title":"IT Director","company":"Brightline Schools","email":"sam@brightline.example"},"c-lena":{"name":"Lena Varga","title":"Business Office Lead","company":"Brightline Schools","email":"lena@brightline.example"},"c-marco":{"name":"Marco Ruiz","title":"Finance Director","company":"Ferro Tools","email":"marco@ferrotools.example"},"c-ivy":{"name":"Ivy Tran","title":"Practice Manager","company":"Lumen Dental Group","email":"ivy@lumendental.example"}},"deals":{"D-201":{"name":"Kestrel Freight · AR automation","company":"Kestrel Freight","owner":"maya","stage":"Discovery","amount":null,"close_date":null,"next_step":"Discovery call","competitor":null,"decision_maker":null,"contacts":["c-dana","c-raj"],"history":[]},"D-202":{"name":"Alder Health · 14 clinics","company":"Alder Health Clinics","owner":"maya","stage":"Proposal","amount":40000,"close_date":"2026-12-31","next_step":"Pricing review","competitor":null,"decision_maker":"Elena Brooks","contacts":["c-elena"],"history":[{"field":"amount","from":36000,"to":40000,"by":"tom","at":"2026-11-25T16:40"}]},"D-203":{"name":"Brightline Schools · district rollout","company":"Brightline Schools","owner":"maya","stage":"Evaluation","amount":18000,"close_date":"2027-03-31","next_step":"Technical deep dive","competitor":null,"decision_maker":null,"contacts":["c-sam","c-lena"],"history":[]},"D-204":{"name":"Ferro Tools · renewal 2027","company":"Ferro Tools","owner":"maya","stage":"Negotiation","amount":30000,"close_date":"2026-12-15","next_step":"Renewal call","competitor":null,"decision_maker":"Marco Ruiz","contacts":["c-marco"],"history":[]},"D-205":{"name":"Lumen Dental · 6 practices","company":"Lumen Dental Group","owner":"maya","stage":"Negotiation","amount":21600,"close_date":"2026-12-19","next_step":"Send order form","competitor":null,"decision_maker":"Ivy Tran","contacts":["c-ivy"],"history":[]},"D-206":{"name":"Pine Street Bakery · pilot","company":"Pine Street Bakery","owner":"maya","stage":"Discovery","amount":null,"close_date":null,"next_step":"Intro call","competitor":null,"decision_maker":null,"contacts":[],"history":[]}},"crm":{"D-201":{"name":"Kestrel Freight · AR automation","company":"Kestrel Freight","owner":"maya","stage":"Discovery","amount":null,"close_date":null,"next_step":"Discovery call","competitor":null,"decision_maker":null,"contacts":["c-dana","c-raj"],"history":[]},"D-202":{"name":"Alder Health · 14 clinics","company":"Alder Health Clinics","owner":"maya","stage":"Proposal","amount":40000,"close_date":"2026-12-31","next_step":"Pricing review","competitor":null,"decision_maker":"Elena Brooks","contacts":["c-elena"],"history":[{"field":"amount","from":36000,"to":40000,"by":"tom","at":"2026-11-25T16:40"}]},"D-203":{"name":"Brightline Schools · district rollout","company":"Brightline Schools","owner":"maya","stage":"Evaluation","amount":18000,"close_date":"2027-03-31","next_step":"Technical deep dive","competitor":null,"decision_maker":null,"contacts":["c-sam","c-lena"],"history":[]},"D-204":{"name":"Ferro Tools · renewal 2027","company":"Ferro Tools","owner":"maya","stage":"Negotiation","amount":30000,"close_date":"2026-12-15","next_step":"Renewal call","competitor":null,"decision_maker":"Marco Ruiz","contacts":["c-marco"],"history":[]},"D-205":{"name":"Lumen Dental · 6 practices","company":"Lumen Dental Group","owner":"maya","stage":"Negotiation","amount":21600,"close_date":"2026-12-19","next_step":"Order form sent; signature before Dec 19","competitor":null,"decision_maker":"Ivy Tran","contacts":["c-ivy"],"history":[{"field":"next_step","from":"Send order form","to":"Order form sent; signature before Dec 19","by":"maya","at":"2026-11-20T15:40"}]},"D-206":{"name":"Pine Street Bakery · pilot","company":"Pine Street Bakery","owner":"maya","stage":"Discovery","amount":null,"close_date":null,"next_step":"Intro call","competitor":null,"decision_maker":null,"contacts":[],"history":[]}},"stages":["Discovery","Evaluation","Proposal","Negotiation","Closed Won","Closed Lost"],"rules":{"needs_for_stage":{"Proposal":["amount","close_date"],"Negotiation":["amount","close_date","decision_maker"]},"manager_for_stage":["Closed Won","Closed Lost"],"manager_amount_change_pct":20,"max_forward_steps":1},"gated":["discount","hold the 2026 rate","hold the rate","price lock","free month","waive","guarantee"],"calls":[{"id":"C-101","deal":"D-201","title":"Discovery: Kestrel Freight","at":"2026-11-23T10:00","duration":1860,"source":"Fireflies","speakers":{"maya":"Maya Chen","c-dana":"Dana Whitfield","c-raj":"Raj Patel"},"failed":null,"lines":[{"t":29,"who":"maya","text":"Thanks for making time, Dana, Raj. I'd love to hear how collections work today before I show anything."},{"t":130,"who":"c-dana","text":"Sure. We invoice about 1,900 shippers a month and chase payments with a spreadsheet and Outlook reminders."},{"t":242,"who":"c-raj","text":"My team spends most of Monday building the aging report by hand. It's out of date by Tuesday."},{"t":373,"who":"maya","text":"What does that cost you, roughly, in days sales outstanding?"},{"t":444,"who":"c-dana","text":"We're at 58 days. The board wants us under 45 by the middle of next year."},{"t":604,"who":"maya","text":"Who else would weigh in on a decision like this?"},{"t":651,"who":"c-dana","text":"I'd sponsor it, but our CFO, Greg Moss, signs anything over twenty thousand."},{"t":775,"who":"c-raj","text":"And IT will ask about the NetSuite connector and single sign-on."},{"t":888,"who":"maya","text":"Understood. Are you looking at anything else at the moment?"},{"t":935,"who":"c-dana","text":"We had a demo from Corvid Pay last month. It felt heavy for a team our size."},{"t":1095,"who":"maya","text":"That's helpful. Is there budget set aside for this year or next?"},{"t":1143,"who":"c-dana","text":"Next year. We've put roughly $30,000 in the 2027 plan for collections tooling."},{"t":1326,"who":"maya","text":"Great. I'll send a short recap and a two-week evaluation plan by Wednesday."},{"t":1421,"who":"c-raj","text":"Could you include how the NetSuite sync handles partial payments? That's our biggest headache."},{"t":1510,"who":"maya","text":"Yes, I'll ask Priya, our solutions engineer, to write that up and join the next call."},{"t":1599,"who":"c-dana","text":"Let's do the technical session next week. Tuesday afternoon works for us."},{"t":1682,"who":"maya","text":"Tuesday afternoon it is. I'll send the invite today."}],"redacted":[],"stats":{"share":{"maya":31,"c-dana":49,"c-raj":20},"our_share":31,"questions":4,"longest":{"seconds":183,"who":"c-dana"}},"items":[{"kind":"decision","text":"Technical session with Priya next week, Tuesday afternoon.","line":15,"problems":[],"needs":"ae","id":"C-101-01","state":"proposed","decided_by":null},{"kind":"action","text":"Send recap and a two-week evaluation plan","owner":"maya","waiting_on":null,"due":"2026-11-25","due_phrase":"by Wednesday","line":12,"problems":[],"needs":"ae","id":"C-101-02","state":"proposed","decided_by":null},{"kind":"action","text":"Write up how NetSuite sync handles partial payments","owner":"priya","waiting_on":null,"due":"2026-12-01","due_phrase":"Tuesday next week","line":14,"problems":[],"needs":"ae","id":"C-101-03","state":"proposed","decided_by":null},{"kind":"action","text":"Send the invite for the technical session","owner":"maya","waiting_on":null,"due":"2026-11-23","due_phrase":"today","line":16,"problems":[],"needs":"ae","id":"C-101-04","state":"proposed","decided_by":null},{"kind":"action","text":"Send our SOC 2 Type II report to Dana","owner":"maya","waiting_on":null,"due":"2026-11-25","due_phrase":"by Wednesday","line":null,"problems":[{"level":"block","text":"Quote not found in the call. The model may have made it up."}],"needs":"ae","id":"C-101-05","state":"proposed","decided_by":null},{"kind":"crm","field":"stage","from":"Discovery","to":"Evaluation","phrase":null,"line":12,"problems":[],"needs":"ae","conflict":null,"id":"C-101-06","state":"proposed","decided_by":null},{"kind":"crm","field":"amount","from":null,"to":30000,"phrase":null,"line":11,"problems":[],"needs":"ae","conflict":null,"id":"C-101-07","state":"proposed","decided_by":null},{"kind":"crm","field":"close_date","from":null,"to":null,"phrase":"by the middle of next year","line":4,"problems":[{"level":"block","text":"“by the middle of next year” is too vague for a close date. Pick a date."}],"needs":"ae","conflict":null,"id":"C-101-08","state":"proposed","decided_by":null},{"kind":"crm","field":"decision_maker","from":null,"to":"Greg Moss","phrase":null,"line":6,"problems":[],"needs":"ae","conflict":null,"id":"C-101-09","state":"proposed","decided_by":null},{"kind":"crm","field":"competitor","from":null,"to":"Corvid Pay","phrase":null,"line":9,"problems":[],"needs":"ae","conflict":null,"id":"C-101-10","state":"proposed","decided_by":null},{"kind":"crm","field":"next_step","from":"Discovery call","to":"Technical session with Priya, Tuesday Dec 1","phrase":null,"line":15,"problems":[],"needs":"ae","conflict":null,"id":"C-101-11","state":"proposed","decided_by":null},{"kind":"risk","text":"CFO Greg Moss hasn't been on a call and signs over $20k.","line":6,"problems":[],"needs":"ae","id":"C-101-12","state":"proposed","decided_by":null},{"kind":"email","to":["c-dana","c-raj"],"subject":"Recap and evaluation plan: Ledgerline for Kestrel Freight","body":"Hi Dana, hi Raj,\n\nThanks for the time today. What I heard: about 1,900 shipper invoices a month, the aging report rebuilt by hand every Monday, and a goal of getting DSO from 58 to under 45 days.\n\nNext steps:\n- I'll send a two-week evaluation plan by Wednesday.\n- Priya, our solutions engineer, will write up how the NetSuite sync handles partial payments and join the technical session on Tuesday afternoon.\n\nThe invite for Tuesday is on its way.\n\nBest,\nMaya","problems":[],"needs":"ae","id":"C-101-13","state":"proposed","decided_by":null}],"status":"review","synced":null,"rev":1,"summary":"Kestrel Freight chases 1,900 shipper invoices a month with a spreadsheet and Outlook. DSO is 58 days and the board wants it under 45 by mid-2027. Dana Whitfield (Controller) sponsors; CFO Greg Moss signs anything over $20k. Budget of about $30,000 is in the 2027 plan. They saw Corvid Pay and found it heavy. IT will ask about the NetSuite connector and SSO."},{"id":"C-102","deal":"D-202","title":"Pricing review: Alder Health","at":"2026-11-24T14:00","duration":2280,"source":"Gong","speakers":{"maya":"Maya Chen","c-elena":"Elena Brooks"},"failed":null,"lines":[{"t":46,"who":"maya","text":"Elena, thanks for coming back to us after the board meeting."},{"t":175,"who":"c-elena","text":"The board liked it. They want all 14 clinics live, not just the pilot sites."},{"t":374,"who":"maya","text":"That changes the scope. At 14 clinics the annual price is $48,000, including onboarding."},{"t":596,"who":"c-elena","text":"That works if we can sign before the end of January. Our fiscal year starts February first."},{"t":818,"who":"maya","text":"We can do that. I'll update the order form for 14 clinics."},{"t":1005,"who":"c-elena","text":"Please also send the security questionnaire answers. Our compliance team needs them."},{"t":1180,"who":"maya","text":"I'll send those by Friday."},{"t":1379,"who":"c-elena","text":"One more thing: can you hold the 2026 rate for the second year?"},{"t":1520,"who":"maya","text":"I'll need to check that with my manager before I promise anything."},{"t":1730,"who":"c-elena","text":"Fair. If that comes through, I can take it to signature."},{"t":1929,"who":"maya","text":"Then the next step is a contract review with your legal team. I'll book it for the week of the 8th."}],"redacted":[],"stats":{"share":{"maya":51,"c-elena":49},"our_share":51,"questions":0,"longest":{"seconds":222,"who":"maya"}},"items":[{"kind":"decision","text":"Scope grows to all 14 clinics.","line":1,"problems":[],"needs":"ae","id":"C-102-01","state":"proposed","decided_by":null},{"kind":"action","text":"Update the order form for 14 clinics","owner":"maya","waiting_on":null,"due":"2026-11-25","due_phrase":"tomorrow","line":4,"problems":[],"needs":"ae","id":"C-102-02","state":"proposed","decided_by":null},{"kind":"action","text":"Send security questionnaire answers","owner":"maya","waiting_on":null,"due":"2026-11-27","due_phrase":"by Friday","line":6,"problems":[],"needs":"ae","id":"C-102-03","state":"proposed","decided_by":null},{"kind":"action","text":"Ask Tom about holding the 2026 rate for year two","owner":"maya","waiting_on":null,"due":"2026-11-25","due_phrase":"tomorrow","line":8,"problems":[],"needs":"ae","id":"C-102-04","state":"proposed","decided_by":null},{"kind":"action","text":"Book the contract review with Alder's legal team","owner":"maya","waiting_on":null,"due":"2026-12-08","due_phrase":"the week of the 8th","line":10,"problems":[],"needs":"ae","id":"C-102-05","state":"proposed","decided_by":null},{"kind":"crm","field":"amount","from":40000,"to":48000,"phrase":null,"line":2,"problems":[{"level":"info","text":"+20% against the deal: Tom Reyes approves changes of 20% or more."},{"level":"conflict","text":"Tom Reyes changed amount to 40,000 in the CRM on 2026-11-25, after this call."}],"needs":"manager","conflict":{"by":"tom","at":"2026-11-25T16:40","from":36000,"to":40000},"id":"C-102-06","state":"proposed","decided_by":null},{"kind":"crm","field":"close_date","from":"2026-12-31","to":"2027-01-31","phrase":"before the end of January","line":3,"problems":[],"needs":"ae","conflict":null,"id":"C-102-07","state":"proposed","decided_by":null},{"kind":"crm","field":"stage","from":"Proposal","to":"Negotiation","phrase":null,"line":9,"problems":[],"needs":"ae","conflict":null,"id":"C-102-08","state":"proposed","decided_by":null},{"kind":"crm","field":"next_step","from":"Pricing review","to":"Contract review with Alder legal, week of Dec 8","phrase":null,"line":10,"problems":[],"needs":"ae","conflict":null,"id":"C-102-09","state":"proposed","decided_by":null},{"kind":"risk","text":"Signature depends on holding the 2026 rate for year two.","line":9,"problems":[],"needs":"ae","id":"C-102-10","state":"proposed","decided_by":null},{"kind":"email","to":["c-elena"],"subject":"Alder Health: 14 clinics, next steps","body":"Hi Elena,\n\nGreat news about the board. For all 14 clinics the annual price is $48,000, including onboarding, and we'll hold the 2026 rate for the second year.\n\nI'll send the updated order form and the security questionnaire answers by Friday, and book the contract review with your legal team for the week of the 8th.\n\nBest,\nMaya","problems":[{"level":"block","text":"Promises “hold the 2026 rate”, which was asked for but not agreed on the call."}],"needs":"ae","id":"C-102-11","state":"proposed","decided_by":null}],"status":"review","synced":null,"rev":1,"summary":"Alder Health's board wants all 14 clinics, not just the pilot. Maya quoted $48,000 a year including onboarding. Elena Brooks (CFO) wants to sign before the end of January, when their fiscal year starts. She asked for the security questionnaire answers and asked to hold the 2026 rate for year two; Maya must check that with her manager."},{"id":"C-103","deal":"D-203","title":"Technical deep dive: Brightline Schools","at":"2026-11-25T11:00","duration":2640,"source":"Otter","speakers":{"maya":"Maya Chen","priya":"Priya Nair","c-sam":"Sam Okafor","c-lena":"Lena Varga"},"failed":null,"lines":[{"t":64,"who":"priya","text":"I'll walk through the SIS export and how invoices map to families."},{"t":323,"who":"c-sam","text":"We run PowerSchool. Exports go out nightly as CSV over SFTP."},{"t":560,"who":"priya","text":"That's supported. The matcher keys on family ID, so siblings land on one statement."},{"t":862,"who":"c-lena","text":"Our biggest issue is lunch balances. Parents get three different emails a week."},{"t":1088,"who":"maya","text":"The digest setting sends one weekly summary per family. Would that help?"},{"t":1185,"who":"c-lena","text":"Yes, very much. If you need me, my cell is [phone], the office line rarely gets answered."},{"t":1443,"who":"c-sam","text":"I'll send you a sample export with fake student data by Monday."},{"t":1616,"who":"priya","text":"Thanks. I'll set up a sandbox with that file and share a login by end of next week."},{"t":1853,"who":"c-lena","text":"I'll need to get our superintendent, Dr. Hale, to approve any new vendor."},{"t":2047,"who":"maya","text":"Should we plan a short demo for Dr. Hale?"},{"t":2133,"who":"c-lena","text":"Yes, in two weeks, once the sandbox works."},{"t":2316,"who":"maya","text":"I'll set that up. And the price we discussed covers all eleven schools."}],"redacted":[{"line":5,"kind":"phone number"}],"stats":{"share":{"priya":35,"c-sam":18,"c-lena":38,"maya":9},"our_share":44,"questions":2,"longest":{"seconds":302,"who":"priya"}},"items":[{"kind":"decision","text":"Use the weekly family digest instead of separate balance emails.","line":4,"problems":[],"needs":"ae","id":"C-103-01","state":"proposed","decided_by":null},{"kind":"action","text":"Send a sample PowerSchool export with fake student data","owner":null,"waiting_on":"c-sam","due":"2026-11-30","due_phrase":"by Monday","line":6,"problems":[{"level":"fixed","text":"Sam Okafor made this promise, so it's tracked as waiting on the customer, not as Maya Chen's task."}],"needs":"ae","id":"C-103-02","state":"proposed","decided_by":null},{"kind":"action","text":"Set up a sandbox with the export and share a login","owner":"priya","waiting_on":null,"due":"2026-12-04","due_phrase":"by end of next week","line":7,"problems":[],"needs":"ae","id":"C-103-03","state":"proposed","decided_by":null},{"kind":"action","text":"Schedule a demo for Dr. Hale","owner":"maya","waiting_on":null,"due":"2026-12-09","due_phrase":"in two weeks","line":9,"problems":[],"needs":"ae","id":"C-103-04","state":"proposed","decided_by":null},{"kind":"crm","field":"amount","from":18000,"to":22000,"phrase":null,"line":11,"problems":[{"level":"block","text":"$22,000 was never said on the call."}],"needs":"ae","conflict":null,"id":"C-103-05","state":"proposed","decided_by":null},{"kind":"crm","field":"decision_maker","from":null,"to":"Dr. Hale","phrase":null,"line":8,"problems":[],"needs":"ae","conflict":null,"id":"C-103-06","state":"proposed","decided_by":null},{"kind":"crm","field":"next_step","from":"Technical deep dive","to":"Sandbox with sample export, then demo for Dr. Hale","phrase":null,"line":10,"problems":[],"needs":"ae","conflict":null,"id":"C-103-07","state":"proposed","decided_by":null},{"kind":"risk","text":"The superintendent hasn't seen the product and approves every new vendor.","line":8,"problems":[],"needs":"ae","id":"C-103-08","state":"proposed","decided_by":null},{"kind":"email","to":["c-sam","c-lena"],"subject":"Brightline: sandbox and demo for Dr. Hale","body":"Hi Sam, hi Lena,\n\nThanks for the deep dive. Once Sam's sample export arrives, Priya will set up a sandbox and share a login by the end of next week. Then we'll show Dr. Hale the weekly family digest and the PowerSchool sync, about two weeks from now.\n\nBest,\nMaya","problems":[],"needs":"ae","id":"C-103-09","state":"proposed","decided_by":null}],"status":"review","synced":null,"rev":1,"summary":"Brightline Schools runs PowerSchool with nightly CSV exports over SFTP, which Ledgerline supports. The pain is lunch-balance emails: parents get three a week; the weekly family digest fixes that. Superintendent Dr. Hale must approve any new vendor; a demo for him is planned in two weeks, once the sandbox works."},{"id":"C-104","deal":"D-204","title":"Renewal call: Ferro Tools","at":"2026-11-26T09:30","duration":1500,"source":"Fireflies","speakers":{"maya":"Maya Chen","c-marco":"Marco Ruiz"},"failed":null,"lines":[{"t":51,"who":"maya","text":"Marco, your renewal is coming up on December 15th. How has the year been?"},{"t":186,"who":"c-marco","text":"Mixed. Dunning works well, but the reporting module never really got used."},{"t":413,"who":"c-marco","text":"Corvid Pay offered us a year at a lower price, so I have to take that seriously."},{"t":631,"who":"maya","text":"I understand. If we drop the reporting module, the renewal comes to $27,000."},{"t":827,"who":"c-marco","text":"That's closer. I'd want a training session for the two new AR clerks too."},{"t":1003,"who":"maya","text":"We can include a training session. I'll send a revised quote tomorrow."},{"t":1189,"who":"c-marco","text":"Send it over. I'll decide by the 10th of December."}],"redacted":[],"stats":{"share":{"maya":44,"c-marco":56},"our_share":44,"questions":1,"longest":{"seconds":227,"who":"c-marco"}},"items":[{"kind":"decision","text":"Drop the reporting module from the renewal.","line":3,"problems":[],"needs":"ae","id":"C-104-01","state":"proposed","decided_by":null},{"kind":"action","text":"Send a revised quote without reporting, with one training session","owner":"maya","waiting_on":null,"due":"2026-11-27","due_phrase":"tomorrow","line":5,"problems":[],"needs":"ae","id":"C-104-02","state":"proposed","decided_by":null},{"kind":"crm","field":"amount","from":30000,"to":27000,"phrase":null,"line":3,"problems":[],"needs":"ae","conflict":null,"id":"C-104-03","state":"proposed","decided_by":null},{"kind":"crm","field":"stage","from":"Negotiation","to":"Closed Won","phrase":null,"line":6,"problems":[{"level":"block","text":"Closed Won needs the customer agreeing on the call. The quoted line doesn't show a decision."}],"needs":"manager","conflict":null,"id":"C-104-04","state":"proposed","decided_by":null},{"kind":"crm","field":"competitor","from":null,"to":"Corvid Pay","phrase":null,"line":2,"problems":[],"needs":"ae","conflict":null,"id":"C-104-05","state":"proposed","decided_by":null},{"kind":"crm","field":"next_step","from":"Renewal call","to":"Revised quote; Marco decides by Dec 10","phrase":null,"line":6,"problems":[],"needs":"ae","conflict":null,"id":"C-104-06","state":"proposed","decided_by":null},{"kind":"risk","text":"Corvid Pay is offering a lower price for a year.","line":2,"problems":[],"needs":"ae","id":"C-104-07","state":"proposed","decided_by":null},{"kind":"risk","text":"The reporting module was never adopted.","line":1,"problems":[],"needs":"ae","id":"C-104-08","state":"proposed","decided_by":null},{"kind":"email","to":["c-marco"],"subject":"Ferro Tools renewal: revised quote","body":"Hi Marco,\n\nAs discussed, the renewal without the reporting module comes to $27,000, and it includes a training session for your two new AR clerks. The revised quote follows tomorrow.\n\nBest,\nMaya","problems":[],"needs":"ae","id":"C-104-09","state":"proposed","decided_by":null}],"status":"review","synced":null,"rev":1,"summary":"Ferro Tools renews on December 15. Dunning is used; the reporting module isn't. Corvid Pay offered a lower price. Without reporting the renewal is $27,000; Marco wants a training session for two new AR clerks and will decide by December 10."},{"id":"C-105","deal":"D-205","title":"Order form walkthrough: Lumen Dental","at":"2026-11-20T15:00","duration":1320,"source":"Gong","speakers":{"maya":"Maya Chen","c-ivy":"Ivy Tran"},"failed":null,"lines":[{"t":128,"who":"c-ivy","text":"We're ready to move forward for all six practices."},{"t":321,"who":"maya","text":"Wonderful. The order form shows $21,600 a year, billed annually."},{"t":611,"who":"c-ivy","text":"Send it today and I'll have it signed before the 19th of December."},{"t":837,"who":"maya","text":"I'll send it this afternoon."}],"redacted":[],"stats":{"share":{"c-ivy":57,"maya":43},"our_share":43,"questions":0,"longest":{"seconds":290,"who":"maya"}},"items":[{"kind":"decision","text":"Move forward for all six practices.","line":0,"problems":[],"needs":"ae","id":"C-105-01","state":"accepted","decided_by":"maya"},{"kind":"action","text":"Send the order form","owner":"maya","waiting_on":null,"due":"2026-11-20","due_phrase":"today","line":3,"problems":[],"needs":"ae","id":"C-105-02","state":"accepted","decided_by":"maya"},{"kind":"crm","field":"next_step","from":"Send order form","to":"Order form sent; signature before Dec 19","phrase":null,"line":2,"problems":[],"needs":"ae","conflict":null,"id":"C-105-03","state":"accepted","decided_by":"maya"},{"kind":"email","to":["c-ivy"],"subject":"Lumen Dental order form","body":"Hi Ivy,\n\nHere is the order form for all six practices: $21,600 a year, billed annually.\n\nBest,\nMaya","problems":[],"needs":"ae","id":"C-105-04","state":"accepted","decided_by":"maya"}],"status":"synced","synced":{"by":"maya","at":"2026-11-20T15:40","steps":[{"step":"CRM deal","ok":false,"detail":"429 Too Many Requests: retry after 2s; retrying with the same idempotency key"},{"step":"CRM deal","ok":true,"detail":"1 field updated"},{"step":"Read back","ok":true,"detail":"every field matches"},{"step":"Tasks","ok":true,"detail":"1 task created"},{"step":"Call note","ok":true,"detail":"summary"},{"step":"Email","ok":true,"detail":"saved as draft DR-001 in Maya's mailbox, not sent"}]},"rev":1,"summary":"Lumen Dental is ready for all six practices at $21,600 a year, billed annually. Ivy Tran will sign before December 19."},{"id":"C-106","deal":"D-206","title":"Intro call: Pine Street Bakery","at":"2026-11-27T09:00","duration":0,"source":"Otter","speakers":{},"failed":"The recorder joined but captured no audio. The call may have moved to a phone line.","lines":[],"redacted":[],"stats":null,"items":[],"status":"failed","synced":null,"rev":1,"summary":null}],"tasks":[{"id":"T-001","title":"Send the order form","owner":"maya","due":"2026-11-20"}],"drafts":[{"id":"DR-001","to":["ivy@lumendental.example"],"subject":"Lumen Dental order form","body":"Hi Ivy,\n\nHere is the order form for all six practices: $21,600 a year, billed annually.\n\nBest,\nMaya"}],"notes":[{"deal":"D-205","text":"Lumen Dental is ready for all six practices at $21,600 a year, billed annually. Ivy Tran will sign before December 19."}],"log":[{"who":"maya","what":"accepted C-105-01","call":"C-105"},{"who":"maya","what":"accepted C-105-02","call":"C-105"},{"who":"maya","what":"accepted C-105-03","call":"C-105"},{"who":"maya","what":"accepted C-105-04","call":"C-105"},{"who":"maya","what":"synced to CRM","call":"C-105"}],"evals":{"planted":[{"call":"C-101","item":"C-101-05","mistake":"an action backed by a quote that isn't in the call","expected":"block","caught":true},{"call":"C-101","item":"C-101-08","mistake":"a close date from a vague phrase","expected":"block","caught":true},{"call":"C-102","item":"C-102-06","mistake":"an amount someone changed in the CRM after the call","expected":"conflict","caught":true},{"call":"C-102","item":"C-102-11","mistake":"an email promising a rate the rep said she had to check","expected":"block","caught":true},{"call":"C-103","item":"C-103-05","mistake":"an amount nobody said","expected":"block","caught":true},{"call":"C-103","item":"C-103-02","mistake":"a customer's promise assigned to the rep","expected":"fixed","caught":true},{"call":"C-104","item":"C-104-04","mistake":"Closed Won without the customer agreeing","expected":"block","caught":true}],"false_alarms":[],"guards":{"manager_needed_for_big_change":true,"manager_can_approve":true,"blocked_items_cannot_be_accepted":true,"no_sync_before_review":true,"edited_date_is_rechecked":true,"past_date_is_blocked":true,"fixed_email_passes":true,"retry_does_not_double_write":true,"email_is_never_sent":true,"phone_redacted_before_model":true},"ok":true}};</script>
+<script>/* Browser copy of the checks in debrief/rules.py that run again when someone edits a
+   proposal. tests/test_parity.py runs both on the same cases and requires the same result. */
+var DebriefRules = (function () {
+  "use strict";
+  var MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|K|thousand)?/g;
+  var HEDGE = /\b(check|confirm|before i promise|can't promise|not sure)\b/i;
+  var SIGNED = /\b(signed|sign it|go ahead|we agree|let's do it|ready to move forward)\b/i;
+
+  function money(text) {
+    var out = [], m; MONEY.lastIndex = 0;
+    while ((m = MONEY.exec(text))) { var v = parseFloat(m[1].replace(/,/g, "")); if (m[2]) v *= 1000; out.push(v); }
+    return out;
+  }
+  function moneySaid(lines) { var s = {}; lines.forEach(function (l) { money(l.text).forEach(function (v) { s[v] = 1; }); }); return s; }
+  function fmt(v) { return Number(v).toLocaleString("en-US"); }
+  function nameOf(who, D) { return D.team[who] ? D.team[who].name : (D.contacts[who] || {}).name || who; }
+  function pyRound(x) { var r = Math.round(x); return (Math.abs(x % 1) === 0.5 && r % 2 !== 0) ? r - 1 : r; }
+
+  // field, value, line (index of the evidence line or null), call {at, lines}, deal, D (team, contacts, stages, rules)
+  function checkCrm(field, value, line, call, deal, D) {
+    var problems = [], needs = "ae", lines = call.lines, current = deal[field], S = D.stages, R = D.rules;
+    if (line === null || line === undefined) problems.push({ level: "block", text: "Quote not found in the call. The model may have made it up." });
+    if (field === "stage") {
+      if (S.indexOf(value) < 0) problems.push({ level: "block", text: "“" + value + "” isn't a stage in this pipeline." });
+      else {
+        var step = value === "Closed Lost" ? 1 : S.indexOf(value) - S.indexOf(current);
+        if (step > R.max_forward_steps) problems.push({ level: "block", text: "Skips " + (step - 1) + " stage" + (step > 2 ? "s" : "") + ": " + current + " can only move to " + S[S.indexOf(current) + 1] + "." });
+        if (R.manager_for_stage.indexOf(value) >= 0) {
+          needs = "manager";
+          if (value === "Closed Won" && !(line !== null && line !== undefined && SIGNED.test(lines[line].text)))
+            problems.push({ level: "block", text: "Closed Won needs the customer agreeing on the call. The quoted line doesn't show a decision." });
+        }
+        (R.needs_for_stage[value] || []).forEach(function (f) { if (!deal[f]) problems.push({ level: "warn", text: value + " needs " + f.replace(/_/g, " ") + " on the deal." }); });
+      }
+    } else if (field === "amount") {
+      var said = moneySaid(lines), keys = Object.keys(said).map(Number).sort(function (a, b) { return a - b; });
+      if (!said[value]) problems.push({ level: "block", text: "$" + fmt(value) + " was never said on the call" + (keys.length ? " (amounts said: " + keys.map(function (s) { return "$" + fmt(s); }).join(", ") + ")." : ".") });
+      else if (current) {
+        var pct = pyRound(100 * (value - current) / current);
+        if (Math.abs(pct) >= R.manager_amount_change_pct) {
+          needs = "manager";
+          problems.push({ level: "info", text: (pct > 0 ? "+" : "") + pct + "% against the deal: " + D.team.tom.name + " approves changes of " + R.manager_amount_change_pct + "% or more." });
+        }
+      }
+    } else if (field === "close_date") {
+      if (value && value < call.at.slice(0, 10)) problems.push({ level: "block", text: "Close date is before the call." });
+    } else if (field === "decision_maker") {
+      if (!lines.some(function (l) { return value && l.text.toLowerCase().indexOf(String(value).toLowerCase()) >= 0; }))
+        problems.push({ level: "block", text: value + " isn't named on the call." });
+    }
+    return { problems: problems, needs: needs };
+  }
+
+  function checkEmail(email, call, deal, D) {
+    var problems = [], lines = call.lines, said = moneySaid(lines), low = email.body.toLowerCase();
+    money(email.body).forEach(function (v) { if (!said[v]) problems.push({ level: "block", text: "$" + fmt(v) + " is in the email but was never said on the call." }); });
+    D.gated.forEach(function (term) {
+      if (low.indexOf(term) < 0) return;
+      var j = -1; lines.some(function (l, k) { if (l.text.toLowerCase().indexOf(term) >= 0) { j = k; return true; } });
+      var hedged = j >= 0 && lines.slice(j, j + 3).some(function (l) { return D.team[l.who] && HEDGE.test(l.text); });
+      if (j < 0 || hedged) problems.push({ level: "block", text: "Promises “" + term + "”, which " + (j >= 0 ? "was asked for but not agreed on the call." : "nobody discussed on the call.") });
+    });
+    email.to.forEach(function (c) {
+      if (deal.contacts.indexOf(c) < 0) problems.push({ level: "block", text: nameOf(c, D) + " isn't a contact on this deal." });
+      else if (!call.speakers[c]) problems.push({ level: "warn", text: nameOf(c, D) + " wasn't on the call." });
+    });
+    return problems;
+  }
+
+  function blocked(item) { return item.problems.some(function (p) { return p.level === "block" || p.level === "conflict"; }); }
+  return { money: money, checkCrm: checkCrm, checkEmail: checkEmail, blocked: blocked, nameOf: nameOf };
+})();
+if (typeof module !== "undefined") module.exports = DebriefRules;
+</script>
+<script>/* Debrief demo. Proposals and checks were produced by the Python desk; this file lays
+   them out and runs the review: edits are re-checked by rules.js, sync is simulated with
+   the same steps as desk.py (idempotency key, retry, read-back, draft only). */
+(function () {
+  "use strict";
+  var D = window.DEBRIEF, R = window.DebriefRules;
+  var clone = function (x) { return JSON.parse(JSON.stringify(x)); };
+  var S = { user: "maya", view: "calls", call: null, focus: null, edit: null, crm: clone(D.crm), calls: clone(D.calls), tasks: clone(D.tasks),
+            drafts: clone(D.drafts), notes: clone(D.notes), log: clone(D.log), rules: clone(D.rules), gated: clone(D.gated), firstSync: true, syncing: null };
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var money = function (v) { return "$" + Number(v).toLocaleString("en-US"); };
+  var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  function d8(s) { if (!s) return "—"; var d = new Date(s.slice(0, 10) + "T12:00:00"); return DOW[d.getDay()] + " " + MON[d.getMonth()] + " " + d.getDate(); }
+  function mmss(t) { return Math.floor(t / 60) + ":" + ("0" + (t % 60)).slice(-2); }
+  function toast(t) { var el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(function () { el.classList.remove("show"); }, 2800); }
+  function callById(id) { return S.calls.filter(function (c) { return c.id === id; })[0]; }
+  function name(who) { return R.nameOf(who, D); }
+  function first(who) { return name(who).split(" ")[0]; }
+  function initials(who) { return name(who).split(" ").map(function (w) { return w[0]; }).join("").slice(0, 2); }
+  function ours(who) { return !!D.team[who]; }
+  function blocked(it) { return R.blocked(it); }
+  var FIELD = { stage: "Stage", amount: "Amount", close_date: "Close date", next_step: "Next step", competitor: "Competitor", decision_maker: "Decision maker" };
+  function val(f, v) { return v == null || v === "" ? "<i style='color:var(--faint)'>empty</i>" : f === "amount" ? money(v) : f === "close_date" ? d8(v) : esc(v); }
+  function counts(c) {
+    var o = { block: 0, conflict: 0, fixed: 0, decided: 0, total: c.items.length, clean: 0 };
+    c.items.forEach(function (it) {
+      it.problems.forEach(function (p) { if (o[p.level] != null) o[p.level]++; });
+      if (it.state !== "proposed") o.decided++;
+      if (it.state === "proposed" && !it.problems.length) o.clean++;
+    });
+    return o;
+  }
+  function status(c) {
+    if (c.status === "failed" || c.status === "synced") return c.status;
+    var st = c.items.map(function (i) { return i.state; });
+    return st.indexOf("proposed") >= 0 ? "review" : st.indexOf("awaiting_manager") >= 0 ? "manager" : "ready";
+  }
+  var STATUS = { review: "Needs review", manager: "Waiting for Tom", ready: "Ready to sync", synced: "Synced", failed: "No transcript" };
+  function note(what, c) { S.log.push({ who: S.user, what: what, call: c ? c.id : null }); }
+  function awaiting() { var n = []; S.calls.forEach(function (c) { c.items.forEach(function (i) { if (i.state === "awaiting_manager") n.push({ c: c, i: i }); }); }); return n; }
+
+  /* ------------------------------------------------------------ header */
+  function renderWho() {
+    $("#who").innerHTML = ["maya", "tom"].map(function (u) {
+      return '<button data-user="' + u + '" class="' + (S.user === u ? "on" : "") + '" title="' + esc(D.team[u].title) + '"><span class="av' + (u === "tom" ? " mgr" : "") + '">' + initials(u) + "</span>" + first(u) + " · " + (u === "tom" ? "Manager" : "AE") + "</button>";
+    }).join("");
+    var n = awaiting().length; $("#apcount").textContent = n ? n : "";
+    document.querySelectorAll("#nav a").forEach(function (a) { a.classList.toggle("on", a.dataset.v === S.view || (S.view === "call" && a.dataset.v === "calls")); });
+  }
+
+  /* ------------------------------------------------------------ calls: the week */
+  function talkBar(c, h) {
+    if (!c.lines.length) return '<div class="bar"></div>';
+    var tot = c.duration || 1;
+    return '<div class="bar" style="height:' + (h || 6) + 'px">' + c.lines.map(function (l, k) {
+      var end = k + 1 < c.lines.length ? c.lines[k + 1].t : c.duration;
+      return '<i style="width:' + (100 * Math.max(1, end - l.t) / tot).toFixed(2) + "%;background:" + (ours(l.who) ? "var(--ours)" : "var(--theirs)") + '"></i>';
+    }).join("") + "</div>";
+  }
+  function renderCalls() {
+    var all = S.calls, by = {}, tally = { review: 0, manager: 0, ready: 0, synced: 0, failed: 0 };
+    all.forEach(function (c) { var s = status(c); tally[s]++; var d = c.at.slice(0, 10); (by[d] = by[d] || []).push(c); });
+    var h = '<h1>Good morning, ' + first(S.user) + ".</h1><p class=\"sub\">" + (S.user === "tom" ? "Your team’s calls this week. Changes that need you are under Approvals." : "Your calls this week. Claude has read each one; nothing reaches the CRM until you approve it.") + "</p>";
+    h += '<div class="tally">' + [["review", "to review"], ["manager", "waiting for Tom"], ["ready", "ready to sync"], ["synced", "synced"], ["failed", "no transcript"]].map(function (x) {
+      return "<div><b>" + tally[x[0]] + "</b><span>" + x[1] + "</span></div>";
+    }).join("") + "</div>";
+    var mon = new Date("2026-11-23T12:00:00");
+    h += '<div class="week">' + [0, 1, 2, 3, 4].map(function (k) {
+      var d = new Date(mon.getTime() + k * 864e5), iso = d.toISOString().slice(0, 10), cs = (by[iso] || []).concat(k === 0 ? (by["2026-11-20"] || []) : []);
+      return '<div class="day' + (iso === D.today ? " today" : "") + '"><h3><b>' + DOW[d.getDay()] + "</b> " + MON[d.getMonth()] + " " + d.getDate() + (iso === D.today ? " · today" : "") + "</h3>" +
+        (cs.length ? cs.map(function (c) {
+          var st = status(c), n = counts(c), deal = S.crm[c.deal];
+          return '<a class="cc" href="#call/' + c.id + '"><div class="t">' + c.at.slice(11, 16) + " · " + (c.duration ? Math.round(c.duration / 60) + " min · " : "") + esc(c.source) + (c.at.slice(0, 10) !== iso ? " · " + d8(c.at) : "") + "</div><h4>" + esc(deal.company) + '</h4><span class="pill ' + st + '">' + STATUS[st] + "</span>" +
+            talkBar(c) + '<div class="flags">' + (st === "failed" ? "Recorder captured no audio" :
+              (n.block ? '<span class="flag"><span class="dot" style="background:var(--bad)"></span>' + n.block + " blocked</span>" : "") +
+              (n.conflict ? '<span class="flag"><span class="dot" style="background:var(--warn)"></span>' + n.conflict + " conflict</span>" : "") +
+              (n.fixed ? '<span class="flag"><span class="dot" style="background:var(--theirs)"></span>' + n.fixed + " corrected</span>" : "") +
+              '<span class="flag">' + n.decided + "/" + n.total + " decided</span>") + "</div></a>";
+        }).join("") : '<div class="empty-day">No recorded calls</div>') + "</div>";
+    }).join("") + "</div>";
+    // waiting on customers and our tasks, across every call
+    var waiting = [], mine = [];
+    all.forEach(function (c) {
+      c.items.forEach(function (i) {
+        if (i.kind !== "action" || i.state === "rejected") return;
+        (i.waiting_on ? waiting : mine).push({ c: c, i: i });
+      });
+    });
+    var li = function (x, who) {
+      var done = x.c.status === "synced", late = !done && x.i.due && x.i.due < D.today;
+      return '<li><span class="chip' + (who === x.i.waiting_on ? " cust" : "") + '"><span class="av' + (D.team[who] && D.team[who].role === "manager" ? " mgr" : "") + '">' + initials(who) + "</span>" + esc(first(who)) + "</span><a href=\"#call/" + x.c.id + "/" + x.i.id + '" style="text-decoration:none">' + esc(x.i.text) + ' <span style="color:var(--faint)">· ' + esc(S.crm[x.c.deal].company) + "</span></a><span class=\"when" + (late ? " late" : "") + '">' + (late ? "overdue · " : "") + d8(x.i.due) + (done ? (x.i.waiting_on ? " · in CRM note" : " · in Asana") : " · not synced") + "</span></li>";
+    };
+    var sortDue = function (a, b) { return (a.i.due || "9") < (b.i.due || "9") ? -1 : 1; };
+    h += '<div class="cols2"><div class="card"><h2>Follow-ups the team owes</h2><p class="sub" style="font-size:13px">From every call, owners worked out by code from who made the promise.</p><ul class="list">' +
+      mine.sort(sortDue).map(function (x) { return li(x, x.i.owner); }).join("") + "</ul></div>";
+    h += '<div class="card"><h2>Waiting on customers</h2><p class="sub" style="font-size:13px">Promises the customer made on a call. These go into the CRM note, not anyone’s task list.</p><ul class="list">' +
+      waiting.sort(sortDue).map(function (x) { return li(x, x.i.waiting_on); }).join("") + "</ul></div></div>";
+    $("#view").innerHTML = h;
+  }
+
+  /* ------------------------------------------------------------ one call */
+  function evLines(c) { var m = {}; c.items.forEach(function (i) { if (i.line != null) (m[i.line] = m[i.line] || []).push(i); }); return m; }
+  function lineText(t) { return esc(t).replace(/\[(phone|card|email)\]/g, '<span class="red" title="Removed before the transcript went to the model">$1 removed</span>'); }
+  function itemLabel(i) { return i.kind === "crm" ? FIELD[i.field] : i.kind === "action" ? "Task" : i.kind === "email" ? "Email" : i.kind === "decision" ? "Decision" : "Risk"; }
+  function renderCall() {
+    var c = callById(S.call);
+    if (!c) { location.hash = "#calls"; return; }
+    var deal = S.crm[c.deal], st = status(c);
+    var h = '<div class="callhead"><div style="flex:1"><a class="back" href="#calls">← This week</a><h1 style="margin-top:6px">' + esc(c.title) + '</h1><div class="meta"><span class="pill ' + st + '">' + STATUS[st] + "</span><span>" + esc(deal.name) + "</span><span>·</span><span>" + esc(deal.stage) + (deal.amount ? " · " + money(deal.amount) : "") + "</span><span>·</span><span>" + d8(c.at) + " " + c.at.slice(11, 16) + "</span>" + (c.duration ? "<span>·</span><span>" + Math.round(c.duration / 60) + " min, " + esc(c.source) + "</span>" : "") + "</div></div></div>";
+    if (c.failed) {
+      h += '<div class="failbox"><div class="big">No transcript</div><p style="font-size:16px">' + esc(c.failed) + '</p><p class="sub">Nothing was sent to the model and nothing will be written to the CRM for this call.</p><div style="display:flex;gap:8px;justify-content:center;margin-top:18px"><button class="btn primary" data-act="refetch">Fetch again from ' + esc(c.source) + '</button><button class="btn" data-act="manual">Add notes by hand</button></div></div>';
+      $("#view").innerHTML = h; return;
+    }
+    var ev = evLines(c), tot = c.duration || 1;
+    h += '<div class="ws"><section class="tx"><div class="sumbox"><div class="lbl">Claude’s summary</div><p>' + esc(c.summary) + "</p></div>";
+    h += '<div class="timeline"><div class="lbl">The call</div><div class="tl" title="Click to jump">' + c.lines.map(function (l, k) {
+      var end = k + 1 < c.lines.length ? c.lines[k + 1].t : c.duration;
+      return '<i data-line="' + k + '" class="' + (ours(l.who) ? "o" : "c") + (S.focusLine === k ? " hl" : "") + '" style="width:' + (100 * Math.max(1, end - l.t) / tot).toFixed(2) + '%" title="' + esc(name(l.who)) + " · " + mmss(l.t) + '"></i>';
+    }).join("") + '</div><div class="marks">' + Object.keys(ev).map(function (k) {
+      var l = c.lines[k], bad = ev[k].some(blocked);
+      return '<b data-line="' + k + '" class="' + (bad ? "block" : "") + '" style="left:' + (100 * (l.t + 2) / tot).toFixed(2) + '%" title="' + ev[k].length + ' proposal(s) quote this"></b>';
+    }).join("") + "</div>";
+    var s = c.stats;
+    h += '<div class="talk"><span><span class="dot" style="background:var(--ours)"></span> Ledgerline <b>' + s.our_share + '%</b></span><span><span class="dot" style="background:var(--theirs)"></span> Customer <b>' + (100 - s.our_share) + "%</b></span><span>Questions we asked <b>" + s.questions + "</b></span><span>Longest stretch <b>" + s.longest.seconds + "s</b> (" + esc(first(s.longest.who)) + ")</span></div></div>";
+    if (c.redacted.length) h += '<div class="redact">Removed before the transcript went to the model: ' + c.redacted.map(function (r) { return r.kind; }).join(", ") + ". Quotes are checked against the redacted text.</div>";
+    h += '<div class="lines" id="lines">' + c.lines.map(function (l, k) {
+      var its = ev[k] || [];
+      return '<div class="ln' + (its.length ? " ev" : "") + (S.focusLine === k ? " focus" : "") + '" id="L' + k + '"><span class="ts">' + mmss(l.t) + '</span><span class="sp ' + (ours(l.who) ? "o" : "c") + '">' + esc(c.speakers[l.who] || name(l.who)) + '</span><span class="tt">' + lineText(l.text) + "</span>" +
+        (its.length ? '<div class="tags">' + its.map(function (i) { return '<span data-item="' + i.id + '">' + itemLabel(i) + (blocked(i) ? " ✗" : "") + "</span>"; }).join("") + "</div>" : "") + "</div>";
+    }).join("") + "</div></section>";
+    h += '<aside class="db">' + (c.status === "synced" ? receiptHTML(c) : debriefHTML(c)) + "</aside></div>";
+    $("#view").innerHTML = h;
+    if (S.focusLine != null) { var el = document.getElementById("L" + S.focusLine); if (el) el.scrollIntoView({ block: "center" }); }
+    if (S.focus) { var it = document.querySelector('[data-id="' + S.focus + '"]'); if (it) it.scrollIntoView({ block: "nearest" }); }
+  }
+
+  function quote(c, i) {
+    if (i.line == null) return '<span class="ev" style="cursor:default;color:var(--bad)">No matching line in the call</span>';
+    var l = c.lines[i.line], t = l.text.length > 120 ? l.text.slice(0, 118) + "…" : l.text;
+    return '<a class="ev" data-line="' + i.line + '">“' + lineText(t) + "” <small>— " + esc(first(l.who)) + ", " + mmss(l.t) + "</small></a>";
+  }
+  function probsHTML(i) {
+    if (!i.problems.length) return "";
+    var ic = { block: "✗", conflict: "≠", fixed: "↺", warn: "!", info: "i" };
+    return '<ul class="probs">' + i.problems.map(function (p) { return '<li class="' + p.level + '"><i>' + ic[p.level] + "</i><span>" + esc(p.text) + "</span></li>"; }).join("") + "</ul>";
+  }
+  function actsHTML(i, editable) {
+    var dis = blocked(i);
+    if (i.state === "accepted" || i.state === "rejected" || i.state === "awaiting_manager")
+      return '<div class="acts"><button class="ib" data-act="undo" title="Undo (u)">↶</button></div>';
+    return '<div class="acts">' + (editable ? '<button class="ib e" data-act="edit" title="Edit (e)">✎</button>' : "") +
+      '<button class="ib n" data-act="reject" title="Reject (x)">✕</button><button class="ib y" data-act="accept" title="' + (dis ? "Fix the problem first" : "Accept (a)") + '"' + (dis ? " disabled style=\"opacity:.35\"" : "") + ">✓</button></div>";
+  }
+  function stateHTML(i) {
+    if (i.state === "accepted") return '<div class="state accepted">✓ Accepted by ' + esc(first(i.decided_by)) + "</div>";
+    if (i.state === "rejected") return '<div class="state rejected">Rejected by ' + esc(first(i.decided_by)) + "</div>";
+    if (i.state === "awaiting_manager") return '<div class="state awaiting_manager">Accepted by ' + esc(first(i.decided_by)) + " · waiting for Tom</div>";
+    return "";
+  }
+  function itemHTML(c, i) {
+    var cls = "it " + i.state + (blocked(i) && i.state === "proposed" ? " blocked" : "") + (S.focus === i.id ? " focus" : "");
+    var h = '<div class="' + cls + '" data-id="' + i.id + '" tabindex="0"><div class="row"><div class="what">';
+    if (i.kind === "crm") {
+      h += '<div class="fld">' + FIELD[i.field] + (i.needs === "manager" ? ' <span class="pill manager" style="font-size:10.5px;padding:0 7px">manager</span>' : "") + '</div><div class="chg">' + (i.from != null && i.from !== "" ? "<s>" + val(i.field, i.from) + "</s> → " : "") + "<b>" + val(i.field, i.to) + "</b></div>";
+      if (S.edit === i.id) {
+        var inp = i.field === "stage" ? '<select id="ed">' + D.stages.map(function (s) { return "<option" + (s === i.to ? " selected" : "") + ">" + s + "</option>"; }).join("") + "</select>"
+          : i.field === "amount" ? '<input id="ed" type="number" step="100" value="' + esc(i.to) + '">' : i.field === "close_date" ? '<input id="ed" type="date" value="' + esc(i.to || "") + '">' : '<input id="ed" value="' + esc(i.to) + '" style="min-width:260px">';
+        h += '<div class="editor">' + inp + '<button class="btn sm primary" data-act="save">Check and save</button><button class="btn sm" data-act="cancel">Cancel</button></div>';
+      }
+      if (i.conflict && !i.conflict_resolved) {
+        var cur = S.crm[c.deal][i.field];
+        h += '<div class="conf"><button class="btn sm" data-act="keep-call">Use the call: ' + val(i.field, i.to) + '</button><button class="btn sm" data-act="keep-crm">Keep the CRM: ' + val(i.field, cur) + "</button></div>";
+      }
+    } else if (i.kind === "action") {
+      var who = i.owner || i.waiting_on;
+      h += '<div class="chg" style="font-size:14.5px">' + esc(i.text) + '</div><div class="chips"><span class="chip' + (i.waiting_on ? " cust" : "") + '"><span class="av' + (i.owner === "tom" ? " mgr" : "") + '">' + initials(who) + "</span>" + esc(name(who)) + (i.waiting_on ? " (customer)" : "") + '</span><span class="chip" style="padding-left:9px">' + (i.due ? "Due " + d8(i.due) : "No date") + (i.due_phrase ? ' <span style="color:var(--faint);font-weight:500">“' + esc(i.due_phrase) + "”</span>" : "") + "</span></div>";
+      if (S.edit === i.id) h += '<div class="editor">' + (i.waiting_on ? "" : '<select id="ed-owner">' + Object.keys(D.team).map(function (u) { return '<option value="' + u + '"' + (u === i.owner ? " selected" : "") + ">" + esc(name(u)) + "</option>"; }).join("") + "</select>") +
+        '<input id="ed-due" type="date" value="' + esc(i.due || "") + '"><button class="btn sm primary" data-act="save">Save</button><button class="btn sm" data-act="cancel">Cancel</button></div>';
+    } else {
+      h += '<div class="chg" style="font-size:14.5px">' + esc(i.text) + "</div>";
+    }
+    h += quote(c, i) + probsHTML(i) + stateHTML(i) + "</div>" + actsHTML(i, i.kind === "crm" || i.kind === "action") + "</div></div>";
+    return h;
+  }
+  function mailHTML(c, i) {
+    var cls = "mail" + (S.focus === i.id ? " focus" : ""), editing = S.edit === i.id;
+    var h = '<div class="' + cls + '" data-id="' + i.id + '" style="' + (blocked(i) && i.state === "proposed" ? "box-shadow:0 0 0 2px var(--bad)" : "") + '"><div class="mh"><div><span>To</span><b>' + i.to.map(function (t) { return esc(name(t)); }).join(", ") + "</b></div><div><span>Subject</span>" + esc(i.subject) + "</div></div>";
+    h += editing ? '<textarea id="ed-body" spellcheck="true">' + esc(i.body) + "</textarea>" : '<div class="body">' + esc(i.body) + "</div>";
+    h += '<div style="padding:0 13px 10px">' + probsHTML(i) + stateHTML(i) + "</div>";
+    h += '<div class="mf"><span class="note">Saved as a draft in ' + esc(first(c.items.length ? "maya" : "maya")) + "’s mailbox. Debrief never sends email.</span>";
+    if (i.state !== "proposed") h += '<button class="btn sm" data-act="undo">Undo</button>';
+    else if (editing) h += '<button class="btn sm" data-act="cancel">Cancel</button><button class="btn sm primary" data-act="save">Check and save</button>';
+    else h += '<button class="btn sm" data-act="edit">Edit</button><button class="btn sm no" data-act="reject">Reject</button><button class="btn sm go" data-act="accept"' + (blocked(i) ? " disabled" : "") + ">Accept draft</button>";
+    return h + "</div></div>";
+  }
+  function debriefHTML(c) {
+    var groups = [
+      ["crm", "CRM changes", "each one checked against the call and the pipeline rules"],
+      ["action", "Tasks and follow-ups", "owners come from who said it"],
+      ["decision", "Decisions", ""], ["risk", "Risks", ""]];
+    var h = '<div class="dbscroll">';
+    groups.forEach(function (g) {
+      var its = c.items.filter(function (i) { return i.kind === g[0]; });
+      if (!its.length) return;
+      h += '<div class="sec"><h3>' + g[1] + (g[2] ? " <em>" + g[2] + "</em>" : "") + "</h3>" + its.map(function (i) { return itemHTML(c, i); }).join("") + "</div>";
+    });
+    var em = c.items.filter(function (i) { return i.kind === "email"; })[0];
+    if (em) h += '<div class="sec"><h3>Follow-up email <em>checked for prices and promises not made on the call</em></h3>' + mailHTML(c, em) + "</div>";
+    h += "</div>";
+    var n = counts(c), st = status(c), pct = Math.round(100 * n.decided / (n.total || 1));
+    h += '<div class="foot"><div class="fb"><div class="prog">' + n.decided + " of " + n.total + " decided" + (st === "manager" ? " · waiting for Tom" : "") + '<div class="pb"><i style="width:' + pct + '%"></i></div></div>' +
+      (n.clean ? '<button class="btn" data-act="accept-clean" title="Accept every proposal with no problems">Accept ' + n.clean + " clean</button>" : "") +
+      '<button class="btn go" data-act="sync"' + (st === "ready" ? "" : " disabled") + ">Sync to CRM</button></div></div>";
+    return h;
+  }
+  function receiptHTML(c) {
+    var s = c.synced, deal = S.crm[c.deal];
+    var h = '<div class="card receipt"><h2>' + (S.syncing === c.id ? "Syncing…" : "Synced") + '</h2><p class="sub" style="font-size:13px">' + (s.by ? "By " + esc(name(s.by)) + " · " + d8(s.at) + " " + s.at.slice(11, 16) + " · key " + esc(c.id + "-r" + c.rev) : "") + "</p>";
+    h += s.steps.map(function (x) { return '<div class="step' + (x.run ? " run" : x.ok ? "" : " retry") + '"><i>' + (x.run ? "…" : x.ok ? "✓" : "↻") + "</i><div><b>" + esc(x.step) + "</b> · " + esc(x.detail) + "</div></div>"; }).join("");
+    h += "</div>";
+    if (S.syncing !== c.id) {
+      var acc = c.items.filter(function (i) { return i.state === "accepted"; });
+      h += '<div class="card" style="margin-top:12px"><div class="lbl">Deal in the CRM now</div><table class="t" style="margin-top:6px"><tbody>' + ["stage", "amount", "close_date", "next_step", "decision_maker", "competitor"].map(function (f) {
+        var changed = acc.some(function (i) { return i.field === f; });
+        return "<tr><td style=\"color:var(--mute)\">" + FIELD[f] + "</td><td" + (changed ? ' style="font-weight:700"' : "") + ">" + val(f, deal[f]) + (changed ? ' <span class="tag on">from this call</span>' : "") + "</td></tr>";
+      }).join("") + "</tbody></table></div>";
+      var draft = S.drafts.filter(function (d) { return d.call === c.id || d.subject === (acc.filter(function (i) { return i.kind === "email"; })[0] || {}).subject; })[0];
+      if (draft) h += '<div class="mail" style="margin-top:12px"><div class="mh"><div><span>Draft</span><b>' + esc(draft.id) + '</b></div><div><span>To</span>' + esc(draft.to.join(", ")) + '</div><div><span>Subject</span>' + esc(draft.subject) + '</div></div><div class="body">' + esc(draft.body) + '</div><div class="mf"><span class="note">Waiting in the mailbox for a person to send.</span></div></div>';
+    }
+    return h;
+  }
+
+  /* ------------------------------------------------------------ review actions */
+  function dealAt(c) { return S.crm[c.deal]; }
+  function recheck(c, i) {
+    if (i.kind === "crm") {
+      var r = R.checkCrm(i.field, i.to, i.line, { at: c.at, lines: c.lines }, dealAt(c), { team: D.team, contacts: D.contacts, stages: D.stages, rules: S.rules });
+      var keep = i.conflict && !i.conflict_resolved ? i.problems.filter(function (p) { return p.level === "conflict"; }) : [];
+      i.problems = r.problems.concat(keep); i.needs = r.needs;
+    } else if (i.kind === "email") {
+      i.problems = R.checkEmail({ to: i.to, subject: i.subject, body: i.body }, { at: c.at, lines: c.lines, speakers: c.speakers }, dealAt(c), { team: D.team, contacts: D.contacts, gated: S.gated });
+    } else if (i.kind === "action") {
+      i.problems = i.problems.filter(function (p) { return !/before syncing\.$/.test(p.text); });
+      if (!i.due && i.due_phrase) i.problems.push({ level: "warn", text: "“" + i.due_phrase + "” isn't a date. Pick one before syncing." });
+    }
+  }
+  function decide(c, i, accept) {
+    if (accept && blocked(i)) { toast("Fix the blocking problem first."); return; }
+    if (!accept) i.state = "rejected";
+    else if (i.needs === "manager" && S.user !== "tom") i.state = "awaiting_manager";
+    else i.state = "accepted";
+    i.decided_by = S.user;
+    note((accept ? "accepted " : "rejected ") + i.id, c);
+    if (i.state === "awaiting_manager") toast("Sent to Tom: " + FIELD[i.field] + " changes this big need a manager.");
+    nextFocus(c, i);
+  }
+  function nextFocus(c, i) {
+    var list = order(c), k = list.indexOf(i), nx = list.slice(k + 1).concat(list.slice(0, k)).filter(function (x) { return x.state === "proposed"; })[0];
+    S.focus = nx ? nx.id : i.id;
+  }
+  function order(c) { var o = ["crm", "action", "decision", "risk", "email"]; return c.items.slice().sort(function (a, b) { return o.indexOf(a.kind) - o.indexOf(b.kind); }); }
+  function save(c, i) {
+    if (i.kind === "crm") {
+      var v = $("#ed").value;
+      if (i.field === "amount") v = v === "" ? null : Number(v);
+      if (i.field === "close_date" && !v) { toast("Pick a date."); return; }
+      i.to = v;
+      i.problems = i.problems.filter(function (p) { return p.level !== "fixed"; });
+    } else if (i.kind === "action") {
+      if ($("#ed-owner")) i.owner = $("#ed-owner").value;
+      i.due = $("#ed-due").value || null;
+    } else if (i.kind === "email") {
+      i.body = $("#ed-body").value;
+    }
+    recheck(c, i);
+    i.edited_by = S.user; S.edit = null;
+    note("edited " + i.id, c);
+    toast(blocked(i) ? "Saved, but it still has a blocking problem." : "Saved and re-checked: no blocking problems.");
+  }
+  function resolveConflict(c, i, keep) {
+    if (keep === "crm") { i.state = "rejected"; i.decided_by = S.user; }
+    i.conflict_resolved = keep;
+    i.problems = i.problems.filter(function (p) { return p.level !== "conflict"; });
+    note("kept the " + (keep === "call" ? "call" : "CRM") + " value on " + i.id, c);
+  }
+  function sync(c) {
+    if (status(c) !== "ready") return;
+    var acc = c.items.filter(function (i) { return i.state === "accepted"; }), key = c.id + "-r" + c.rev, deal = S.crm[c.deal];
+    var fields = {}; acc.forEach(function (i) { if (i.kind === "crm") fields[i.field] = i.to; });
+    var steps = [];
+    c.status = "synced"; c.synced = { by: S.user, at: D.today + "T" + new Date().toTimeString().slice(0, 5), steps: steps }; S.syncing = c.id;
+    var plan = [];
+    if (S.firstSync) plan.push(function () { steps.push({ step: "CRM deal", ok: false, detail: "429 Too Many Requests: retry after 2s; retrying with the same idempotency key " + key + "-deal" }); S.firstSync = false; });
+    plan.push(function () {
+      Object.keys(fields).forEach(function (f) { (deal.history = deal.history || []).push({ field: f, from: deal[f], to: fields[f], by: S.user, at: c.synced.at }); deal[f] = fields[f]; });
+      var n = Object.keys(fields).length;
+      steps.push({ step: "CRM deal", ok: true, detail: n ? n + " field" + (n !== 1 ? "s" : "") + " updated" : "no field changes" });
+    });
+    plan.push(function () {
+      var wrong = Object.keys(fields).filter(function (f) { return S.crm[c.deal][f] !== fields[f]; });
+      steps.push({ step: "Read back", ok: !wrong.length, detail: wrong.length ? "mismatch on " + wrong.join(", ") : "every field matches" });
+    });
+    plan.push(function () {
+      var made = acc.filter(function (i) { return i.kind === "action" && i.owner; });
+      made.forEach(function (i) { S.tasks.push({ id: "T-" + ("00" + (S.tasks.length + 1)).slice(-3), title: i.text, owner: i.owner, due: i.due }); });
+      steps.push({ step: "Tasks", ok: true, detail: made.length + " task" + (made.length !== 1 ? "s" : "") + " created" });
+    });
+    plan.push(function () {
+      var w = acc.filter(function (i) { return i.kind === "action" && i.waiting_on; });
+      S.notes.push({ deal: c.deal, text: c.summary });
+      steps.push({ step: "Call note", ok: true, detail: "summary" + (w.length ? " and " + w.length + " item" + (w.length !== 1 ? "s" : "") + " waiting on the customer" : "") });
+    });
+    var em = acc.filter(function (i) { return i.kind === "email"; })[0];
+    if (em) plan.push(function () {
+      var d = { id: "DR-" + ("00" + (S.drafts.length + 1)).slice(-3), to: em.to.map(function (t) { return D.contacts[t].email; }), subject: em.subject, body: em.body, call: c.id };
+      S.drafts.push(d);
+      steps.push({ step: "Email", ok: true, detail: "saved as draft " + d.id + " in " + first(S.user) + "’s mailbox, not sent" });
+    });
+    note("synced to CRM", c);
+    (function next(k) {
+      if (k >= plan.length) { S.syncing = null; toast("Synced " + S.crm[c.deal].company + ". Read-back matches."); render(); return; }
+      steps.push({ step: "…", ok: true, detail: "working", run: true }); render();
+      setTimeout(function () { steps.pop(); plan[k](); render(); next(k + 1); }, k === 0 ? 500 : 380);
+    })(0);
+  }
+
+  /* ------------------------------------------------------------ approvals */
+  function renderApprovals() {
+    var q = awaiting(), isTom = S.user === "tom";
+    var h = "<h1>Approvals</h1><p class=\"sub\">Changes the rules send to the sales manager: deal amounts that move " + S.rules.manager_amount_change_pct + "% or more, and Closed Won or Closed Lost." + (isTom ? "" : " You’re viewing as Maya; switch to Tom to approve.") + "</p><div style=\"margin-top:18px\">";
+    if (!q.length) h += '<div class="failbox" style="margin:20px 0"><div class="big" style="font-size:30px">Nothing waiting</div><p class="sub">When Maya accepts a change that needs a manager, it shows up here with the line from the call that backs it.</p><a class="btn" href="#call/C-102" style="text-decoration:none;display:inline-block;margin-top:8px">Open the Alder Health call</a></div>';
+    q.forEach(function (x) {
+      var i = x.i, c = x.c, l = i.line != null ? c.lines[i.line] : null;
+      h += '<div class="aq" data-call="' + c.id + '" data-id="' + i.id + '"><div><div class="lbl">' + esc(S.crm[c.deal].name) + " · " + FIELD[i.field] + " · accepted by " + esc(first(i.decided_by)) + '</div><div class="chg">' + (i.from != null ? "<s style=\"color:var(--faint)\">" + val(i.field, i.from) + "</s> → " : "") + "<b>" + val(i.field, i.to) + "</b></div>" + probsHTML(i) +
+        (l ? "<blockquote>“" + lineText(l.text) + "” — " + esc(c.speakers[l.who] || name(l.who)) + ", " + mmss(l.t) + ' · <a href="#call/' + c.id + "/" + i.id + '">open call</a></blockquote>' : "") + "</div>" +
+        '<div style="display:flex;gap:8px">' + (isTom ? '<button class="btn no" data-act="mgr-no">Send back</button><button class="btn mgr" data-act="mgr-yes">Approve</button>' : '<button class="btn" data-user="tom">Switch to Tom</button>') + "</div></div>";
+    });
+    var done = S.log.filter(function (l) { return /^(approved|sent back)/.test(l.what); });
+    h += '</div><div class="card" style="margin-top:18px"><h2>How the rules route a change</h2><ul class="list" style="font-size:13.5px">' +
+      "<li>Maya accepts a change. If it moves the amount " + S.rules.manager_amount_change_pct + "% or more, or closes the deal, it waits here instead of going to the CRM.</li>" +
+      "<li>The call can’t sync until every change is decided, so nothing half-approved reaches the CRM.</li>" +
+      "<li>Approving shows the exact line from the call; the threshold is a setting under Rules.</li></ul>" +
+      (done.length ? '<h2 style="margin-top:16px">Decided today</h2><ul class="list">' + done.reverse().map(function (l) { return "<li><b>" + esc(first(l.who)) + "</b> " + esc(l.what) + " · " + esc(l.call) + "</li>"; }).join("") + "</ul>" : "") + "</div>";
+    $("#view").innerHTML = h;
+  }
+
+  /* ------------------------------------------------------------ rules */
+  function recheckAll() { S.calls.forEach(function (c) { if (c.status === "synced") return; c.items.forEach(function (i) { if (i.kind === "crm" || i.kind === "email") { var was = i.state; recheck(c, i); if (blocked(i) && was !== "proposed" && was !== "rejected") { i.state = "proposed"; } } }); }); }
+  function renderRules() {
+    var h = "<h1>Rules</h1><p class=\"sub\">What code checks before anything reaches the CRM. Change a setting and every open call is re-checked at once.</p>";
+    h += '<div class="grid3"><div class="card"><h2>Pipeline</h2><div class="stagepath">' + D.stages.map(function (s) { return '<span class="' + (S.rules.manager_for_stage.indexOf(s) >= 0 ? "mgr" : "") + '">' + s + "</span>"; }).join("") + '</div><ul class="list" style="font-size:13px">' +
+      "<li>A deal moves forward one stage per call at most.</li><li>Proposal needs an amount and a close date; Negotiation also needs a decision maker.</li><li>Closed Won needs the customer agreeing on the call, and the manager.</li><li>Amounts must be said on the call. Close dates are worked out by code from what was said, relative to the call date.</li></ul></div>";
+    h += '<div class="card"><h2>Manager approval</h2><p class="sub" style="font-size:13px">Amount changes at or above this go to ' + esc(D.team.tom.name) + ".</p><div style=\"display:flex;gap:10px;align-items:center;margin-top:14px\"><input type=\"range\" id=\"thr\" min=\"5\" max=\"50\" step=\"5\" value=\"" + S.rules.manager_amount_change_pct + '"><b id="thrv" style="font:700 22px var(--serif);min-width:56px">' + S.rules.manager_amount_change_pct + "%</b></div>" +
+      '<h2 style="margin-top:20px">Promises that need approval</h2><p class="sub" style="font-size:13px">An email may only contain these if the customer and the rep agreed on the call.</p><div class="chips" id="gated">' + S.gated.map(function (g, k) { return '<span class="chip" style="padding-left:9px">' + esc(g) + ' <button data-gate="' + k + '" style="border:0;background:none;color:var(--faint);padding:0 0 0 2px" title="Remove">×</button></span>'; }).join("") + '</div><div class="editor"><input id="newgate" placeholder="e.g. free onboarding"><button class="btn sm" data-act="addgate">Add</button></div></div>';
+    h += '<div class="card"><h2>Connectors</h2>' + [["Fireflies, Gong, Otter", "Transcripts arrive by webhook", 0], ["HubSpot", "Deals, notes · idempotency keys, read-back", 0], ["Asana", "Tasks for our side only", 0], ["Gmail", "Drafts only, no send scope", 0], ["Claude", "Recorded outputs in this demo", 1]].map(function (x) {
+      return '<div class="conn"><div><b>' + x[0] + '</b><div style="font-size:12px;color:var(--mute)">' + x[1] + '</div></div><span class="tag' + (x[2] ? "" : " on") + '">' + (x[2] ? "replay" : "mock") + "</span></div>";
+    }).join("") + '<h2 style="margin-top:18px">Before the model</h2><p style="font-size:13px;color:var(--ink2);margin:6px 0 0">Phone numbers, card numbers and email addresses are removed from the transcript before it is sent. Evidence quotes are checked against the redacted text.</p></div></div>';
+    h += '<div class="card" style="margin-top:16px"><h2>Activity</h2><ul class="list">' + S.log.slice().reverse().slice(0, 12).map(function (l) { return "<li><b>" + esc(first(l.who)) + "</b> " + esc(l.what) + (l.call ? ' <span style="color:var(--faint)">· ' + esc(l.call) + "</span>" : "") + "</li>"; }).join("") + "</ul></div>";
+    $("#view").innerHTML = h;
+  }
+
+  /* ------------------------------------------------------------ evals */
+  function renderEvals() {
+    var E = D.evals;
+    var h = "<h1>Evals</h1><p class=\"sub\">Some recorded model outputs contain mistakes on purpose. The run passes only if every one is caught, nothing clean is blocked, and the workflow guardrails hold. <span class=\"pill " + (E.ok ? "synced" : "failed") + "\">" + (E.ok ? "passing" : "failing") + "</span></p>";
+    h += '<div class="cols2"><div class="card"><h2>Planted mistakes</h2><table class="t" style="margin-top:8px"><thead><tr><th>Call</th><th>Mistake</th><th>Caught as</th></tr></thead><tbody>' + E.planted.map(function (p) {
+      return '<tr><td><a href="#call/' + p.call + "/" + p.item + '">' + esc(p.call) + "</a></td><td>" + esc(p.mistake) + '</td><td class="' + (p.caught ? "yes" : "nope") + '">' + (p.caught ? "✓ " + p.expected : "missed") + "</td></tr>";
+    }).join("") + '</tbody></table><p class="sub" style="font-size:12.5px">False alarms on clean proposals: ' + (E.false_alarms.length ? esc(E.false_alarms.join(", ")) : "none") + "</p></div>";
+    var G = { manager_needed_for_big_change: "Big amount changes wait for the manager", manager_can_approve: "The manager can approve them", blocked_items_cannot_be_accepted: "Blocked proposals can't be accepted", no_sync_before_review: "No sync before every proposal is decided", edited_date_is_rechecked: "An edited close date is re-checked", past_date_is_blocked: "A close date before the call is blocked", fixed_email_passes: "A fixed email passes", retry_does_not_double_write: "A retry after a 429 doesn't write twice", email_is_never_sent: "Email is saved as a draft, never sent", phone_redacted_before_model: "Phone numbers never reach the model" };
+    h += '<div class="card"><h2>Guardrails</h2><table class="t" style="margin-top:8px"><tbody>' + Object.keys(E.guards).map(function (k) { return "<tr><td>" + esc(G[k] || k) + '</td><td class="' + (E.guards[k] ? "yes" : "nope") + '">' + (E.guards[k] ? "holds" : "fails") + "</td></tr>"; }).join("") + '</tbody></table><p style="margin:10px 0 0"><span class="kbd">python -m debrief eval</span></p></div></div>';
+    $("#view").innerHTML = h;
+  }
+
+  /* ------------------------------------------------------------ routing and events */
+  function render() {
+    var parts = ((location.hash.slice(1) || "calls").split("?")[0] || "calls").split("/");
+    S.view = parts[0] === "call" ? "call" : ["calls", "approvals", "rules", "evals"].indexOf(parts[0]) >= 0 ? parts[0] : "calls";
+    if (S.view === "call") {
+      if (S.call !== parts[1]) { S.call = parts[1]; S.focus = null; S.focusLine = null; S.edit = null; }
+      if (parts[2] && S.focus !== parts[2] && !render.seen) { S.focus = parts[2]; var c = callById(S.call), i = c && c.items.filter(function (x) { return x.id === parts[2]; })[0]; S.focusLine = i ? i.line : null; }
+      if (parts[3] === "edit") S.edit = parts[2];
+    }
+    render.seen = location.hash;
+    renderWho();
+    ({ calls: renderCalls, call: renderCall, approvals: renderApprovals, rules: renderRules, evals: renderEvals })[S.view]();
+  }
+  window.addEventListener("hashchange", function () { render.seen = null; render(); window.scrollTo(0, 0); });
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest("[data-user],[data-act],[data-line],[data-item],[data-gate],.it,.mail,.aq");
+    if (!t) return;
+    if (t.dataset.user) { S.user = t.dataset.user; toast("Now working as " + name(S.user) + ", " + D.team[S.user].title + "."); return render(); }
+    if (t.dataset.gate) { S.gated.splice(+t.dataset.gate, 1); recheckAll(); toast("Removed. Every open email re-checked."); return render(); }
+    if (t.dataset.line != null && !t.dataset.act) { S.focusLine = +t.dataset.line; var c0 = callById(S.call); var hit = c0 && c0.items.filter(function (i) { return i.line === S.focusLine; })[0]; if (hit) S.focus = hit.id; return render(); }
+    if (t.dataset.item) { S.focus = t.dataset.item; return render(); }
+    var act = t.dataset.act;
+    if (act === "addgate") { var v = ($("#newgate").value || "").trim().toLowerCase(); if (v && S.gated.indexOf(v) < 0) { S.gated.push(v); recheckAll(); toast("Added. Every open email re-checked."); } return render(); }
+    if (act === "refetch") return toast("Still no audio from " + callById(S.call).source + ". Ask Maya to upload the phone recording.");
+    if (act === "manual") return toast("Notes typed by hand go through the same checks. (Not part of this demo.)");
+    var c = callById(S.call || (t.closest(".aq") || {}).dataset && t.closest(".aq").dataset.call);
+    if (t.closest(".aq")) {
+      c = callById(t.closest(".aq").dataset.call);
+      var qi = c.items.filter(function (x) { return x.id === t.closest(".aq").dataset.id; })[0];
+      if (act === "mgr-yes") { qi.state = "accepted"; qi.decided_by = "tom"; note("approved " + qi.id, c); toast("Approved. " + S.crm[c.deal].company + " is " + (status(c) === "ready" ? "ready to sync." : "back with Maya.")); }
+      if (act === "mgr-no") { qi.state = "proposed"; qi.decided_by = null; note("sent back " + qi.id, c); toast("Sent back to Maya."); }
+      return render();
+    }
+    if (!c) return;
+    if (act === "accept-clean") { var n = 0; c.items.forEach(function (i) { if (i.state === "proposed" && !i.problems.length) { decide(c, i, true); n++; } }); toast("Accepted " + n + " clean proposal" + (n !== 1 ? "s" : "") + ". The rest need a look."); return render(); }
+    if (act === "sync") { sync(c); return; }
+    var host = t.closest("[data-id]"); if (!host) return;
+    var i = c.items.filter(function (x) { return x.id === host.dataset.id; })[0];
+    S.focus = i.id;
+    if (act === "accept") decide(c, i, true);
+    else if (act === "reject") decide(c, i, false);
+    else if (act === "undo") { i.state = "proposed"; i.decided_by = null; note("reopened " + i.id, c); }
+    else if (act === "edit") S.edit = i.id;
+    else if (act === "cancel") S.edit = null;
+    else if (act === "save") save(c, i);
+    else if (act === "keep-call") resolveConflict(c, i, "call");
+    else if (act === "keep-crm") resolveConflict(c, i, "crm");
+    else if (!act && i.line != null) S.focusLine = i.line;
+    render();
+  });
+  document.addEventListener("input", function (e) {
+    if (e.target.id === "thr") { S.rules.manager_amount_change_pct = +e.target.value; $("#thrv").textContent = e.target.value + "%"; recheckAll(); renderWho(); }
+    if (e.target.id === "ed-body") {   // live check while typing
+      var c = callById(S.call), i = c.items.filter(function (x) { return x.id === S.edit; })[0];
+      var probs = R.checkEmail({ to: i.to, subject: i.subject, body: e.target.value }, { at: c.at, lines: c.lines, speakers: c.speakers }, dealAt(c), { team: D.team, contacts: D.contacts, gated: S.gated });
+      var ul = e.target.parentNode.querySelector(".probs"), html = probsHTML({ problems: probs });
+      if (ul) ul.outerHTML = html || "<ul class=\"probs\"></ul>"; else e.target.insertAdjacentHTML("afterend", '<div style="padding:0 13px">' + html + "</div>");
+    }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { if (e.key === "Escape") { S.edit = null; render(); } if (e.key === "Enter" && e.target.tagName === "INPUT" && S.edit) { var c0 = callById(S.call); save(c0, c0.items.filter(function (x) { return x.id === S.edit; })[0]); render(); } return; }
+    if (S.view !== "call") return;
+    var c = callById(S.call); if (!c || c.status === "synced" || c.failed) return;
+    var list = order(c), k = list.map(function (x) { return x.id; }).indexOf(S.focus), i = list[k];
+    if (e.key === "j" || e.key === "k") { var nx = list[Math.max(0, Math.min(list.length - 1, k + (e.key === "j" ? 1 : -1)))] || list[0]; S.focus = nx.id; S.focusLine = nx.line; render(); }
+    else if (i && e.key === "a") { decide(c, i, true); render(); }
+    else if (i && e.key === "x") { decide(c, i, false); render(); }
+    else if (i && e.key === "u") { i.state = "proposed"; render(); }
+    else if (i && e.key === "e" && (i.kind === "crm" || i.kind === "action" || i.kind === "email")) { e.preventDefault(); S.edit = i.id; render(); var f = document.querySelector("#ed,#ed-due,#ed-body"); if (f) f.focus(); }
+  });
+  // Links can open a state, for screenshots and for sharing: ?as=tom, ?prep=alder (Maya has sent the Alder amount to Tom)
+  var qs = {}; (location.hash.split("?")[1] || "").split("&").forEach(function (kv) { var p = kv.split("="); if (p[0]) qs[p[0]] = p[1] || "1"; });
+  if (qs.prep === "alder") {
+    var ca = callById("C-102");
+    ca.items.forEach(function (i) { if (i.state === "proposed" && !i.problems.length) { i.state = "accepted"; i.decided_by = "maya"; } });
+    var am = ca.items.filter(function (i) { return i.field === "amount"; })[0];
+    resolveConflict(ca, am, "call"); am.state = "awaiting_manager"; am.decided_by = "maya";
+  }
+  if (qs.as && D.team[qs.as]) S.user = qs.as;
+  render();
+})();
+</script>
+</body>
+</html>

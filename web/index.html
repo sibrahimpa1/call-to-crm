@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Debrief · sales calls to CRM</title>
+<meta name="description" content="Sales call transcripts become CRM updates, tasks and a follow-up draft. Claude proposes; code checks every item against the call; the rep and manager approve; sync is idempotent and read back.">
+<style>/*CSS*/</style>
+</head>
+<body>
+<div id="banner">Demo on synthetic data: a made-up seller, Ledgerline, and its week of sales calls. Model output is recorded and replayed. <a href="https://github.com/sibrahimpa1/call-to-crm">Source on GitHub</a></div>
+<header id="top">
+  <a class="logo" href="#calls"><span class="mk">D</span><span>Debrief</span></a>
+  <nav id="nav">
+    <a href="#calls" data-v="calls">Calls</a>
+    <a href="#approvals" data-v="approvals">Approvals <span id="apcount"></span></a>
+    <a href="#rules" data-v="rules">Rules</a>
+    <a href="#evals" data-v="evals">Evals</a>
+  </nav>
+  <div class="who" id="who"></div>
+</header>
+<main id="view"></main>
+<div id="toast" role="status"></div>
+<script>/*DATA*/</script>
+<script>/*RULES*/</script>
+<script>/*APP*/</script>
+</body>
+</html>

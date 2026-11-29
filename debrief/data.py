@@ -128,3 +128,12 @@ CALLS = [
     {"id": "C-106", "deal": "D-206", "title": "Intro call: Pine Street Bakery", "at": "2026-11-27T09:00", "duration": 0, "source": "Otter",
      "speakers": {}, "lines": [], "failed": "The recorder joined but captured no audio. The call may have moved to a phone line."},
 ]
+
+
+# The transcripts above are the parts of each call that matter; spread their timestamps
+# over the real length of the call so the timeline reads like the whole meeting.
+for _c in CALLS:
+    if _c["lines"]:
+        _f = _c["duration"] / (_c["lines"][-1]["t"] + 30)
+        for _l in _c["lines"]:
+            _l["t"] = int(_l["t"] * _f)
