@@ -56,7 +56,7 @@
     var tot = c.duration || 1;
     return '<div class="bar" style="height:' + (h || 6) + 'px">' + c.lines.map(function (l, k) {
       var end = k + 1 < c.lines.length ? c.lines[k + 1].t : c.duration;
-      return '<i style="width:' + (100 * Math.max(1, end - l.t) / tot).toFixed(2) + "%;background:" + (ours(l.who) ? "var(--ours)" : "var(--theirs)") + '"></i>';
+      return '<i style="width:' + (100 * Math.max(1, end - (k ? l.t : 0)) / tot).toFixed(2) + "%;background:" + (ours(l.who) ? "var(--ours)" : "var(--theirs)") + '"></i>';
     }).join("") + "</div>";
   }
   function renderCalls() {
@@ -117,7 +117,7 @@
     h += '<div class="ws"><section class="tx"><div class="sumbox"><div class="lbl">Claude’s summary</div><p>' + esc(c.summary) + "</p></div>";
     h += '<div class="timeline"><div class="lbl">The call</div><div class="tl" title="Click to jump">' + c.lines.map(function (l, k) {
       var end = k + 1 < c.lines.length ? c.lines[k + 1].t : c.duration;
-      return '<i data-line="' + k + '" class="' + (ours(l.who) ? "o" : "c") + (S.focusLine === k ? " hl" : "") + '" style="width:' + (100 * Math.max(1, end - l.t) / tot).toFixed(2) + '%" title="' + esc(name(l.who)) + " · " + mmss(l.t) + '"></i>';
+      return '<i data-line="' + k + '" class="' + (ours(l.who) ? "o" : "c") + (S.focusLine === k ? " hl" : "") + '" style="width:' + (100 * Math.max(1, end - (k ? l.t : 0)) / tot).toFixed(2) + '%" title="' + esc(name(l.who)) + " · " + mmss(l.t) + '"></i>';
     }).join("") + '</div><div class="marks">' + Object.keys(ev).map(function (k) {
       var l = c.lines[k], bad = ev[k].some(blocked);
       return '<b data-line="' + k + '" class="' + (bad ? "block" : "") + '" style="left:' + (100 * (l.t + 2) / tot).toFixed(2) + '%" title="' + ev[k].length + ' proposal(s) quote this"></b>';
