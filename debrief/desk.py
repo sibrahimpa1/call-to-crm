@@ -35,12 +35,12 @@ def extract(call, lines):
 
 
 class Desk:
-    def __init__(self, fail_first_patch=True):
+    def __init__(self, fail_first_patch=True, load_all=True):
         self.crm = MockCRM(DEALS, fail_first_patch=fail_first_patch)
         self.tasks, self.mail = MockTasks(), MockMail()
         self.log = []
         self.calls = {}
-        for c in CALLS:
+        for c in CALLS if load_all else []:
             self.load(c)
 
     # ------------------------------------------------------------ loading

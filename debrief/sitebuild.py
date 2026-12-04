@@ -32,14 +32,42 @@ def payload():
                       "summary": RECORDED.get(cid, {}).get("summary")})
     return {"today": TODAY, "team": TEAM, "contacts": CONTACTS, "deals": DEALS, "crm": d.crm.deals, "stages": STAGES, "rules": RULES,
             "gated": GATED, "calls": calls, "tasks": d.tasks.tasks, "drafts": d.mail.drafts, "notes": d.crm.notes, "log": d.log,
-            "evals": evals.run()}
+            "evals": evals.run(), "svc": svc_payload()}
+
+
+def svc_payload():
+    """The service after the demo week (fake clock: the same page on every build)."""
+    from . import crms
+    from . import sources as SRC
+    from .data import CALLS
+    from .platform.logs import RECENT
+    from .service import demo_run
+
+    RECENT.clear()
+    svc = demo_run()
+    snap = svc.snapshot()
+    snap["logs"] = [{k: v for k, v in line.items() if k != "ts"} for line in list(RECENT)[-80:]]
+    c = next(x for x in CALLS if x["id"] == "C-105")
+    short = dict(c, lines=c["lines"][:3])
+    snap["formats"] = {src: SRC.render(short, src) for src in SRC.SOURCES}
+    snap["parsed"] = SRC.match_speakers(SRC.parse("Gong", SRC.render(short, "Gong")), DEALS["D-205"]["contacts"])[0]
+    sync = svc.s.get("syncs", "C-105")
+    e = svc.desk.calls["C-105"]
+    acc = [i for i in e["items"] if i["state"] == "accepted"]
+    fields = {i["field"]: i["to"] for i in acc if i["kind"] == "crm"}
+    tasks = [{"text": i["text"], "owner": i["owner"], "due": i["due"]} for i in acc if i["kind"] == "action" and i.get("owner")]
+    snap["crm_requests"] = {k: crms.requests(k, "D-205", fields, "Call note from the Lumen Dental order form walkthrough.", tasks, "C-105-r1") for k in crms.CRMS}
+    snap["crm_maps"] = crms.CRMS
+    snap["sync_fields"] = fields
+    snap["c105_steps"] = sync["steps"]
+    return snap
 
 
 def build(out=ROOT / "site" / "index.html"):
     html = (WEB / "index.html").read_text()
     data = json.dumps(payload(), separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
     for key, val in (("/*CSS*/", (WEB / "style.css").read_text()), ("/*DATA*/", "window.DEBRIEF = " + data + ";"),
-                     ("/*RULES*/", (WEB / "rules.js").read_text()), ("/*APP*/", (WEB / "app.js").read_text())):
+                     ("/*RULES*/", (WEB / "rules.js").read_text()), ("/*APP*/", (WEB / "app.js").read_text()), ("/*OPS*/", (WEB / "ops.js").read_text())):
         html = html.replace(key, val)
     assert not re.search(r"<script[^>]+src=|<link[^>]+href=\"http", html), "the demo page must be self-contained"
     Path(out).parent.mkdir(exist_ok=True)

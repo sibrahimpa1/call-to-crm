@@ -90,7 +90,7 @@ CALLS = [
          L(148, "c-elena", "Fair. If that comes through, I can take it to signature."),
          L(165, "maya", "Then the next step is a contract review with your legal team. I'll book it for the week of the 8th."),
      ]},
-    {"id": "C-103", "deal": "D-203", "title": "Technical deep dive: Brightline Schools", "at": "2026-11-25T11:00", "duration": 2640, "source": "Otter",
+    {"id": "C-103", "deal": "D-203", "title": "Technical deep dive: Brightline Schools", "at": "2026-11-25T11:00", "duration": 2640, "source": "Zoom",
      "speakers": {"maya": "Maya Chen", "priya": "Priya Nair", "c-sam": "Sam Okafor", "c-lena": "Lena Varga"},
      "lines": [
          L(6, "priya", "I'll walk through the SIS export and how invoices map to families."),
@@ -125,7 +125,7 @@ CALLS = [
          L(38, "c-ivy", "Send it today and I'll have it signed before the 19th of December."),
          L(52, "maya", "I'll send it this afternoon."),
      ]},
-    {"id": "C-106", "deal": "D-206", "title": "Intro call: Pine Street Bakery", "at": "2026-11-27T09:00", "duration": 0, "source": "Otter",
+    {"id": "C-106", "deal": "D-206", "title": "Intro call: Pine Street Bakery", "at": "2026-11-27T09:00", "duration": 0, "source": "Google Meet",
      "speakers": {}, "lines": [], "failed": "The recorder joined but captured no audio. The call may have moved to a phone line."},
 ]
 

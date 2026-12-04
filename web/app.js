@@ -354,7 +354,7 @@
       "<li>A deal moves forward one stage per call at most.</li><li>Proposal needs an amount and a close date; Negotiation also needs a decision maker.</li><li>Closed Won needs the customer agreeing on the call, and the manager.</li><li>Amounts must be said on the call. Close dates are worked out by code from what was said, relative to the call date.</li></ul></div>";
     h += '<div class="card"><h2>Manager approval</h2><p class="sub" style="font-size:13px">Amount changes at or above this go to ' + esc(D.team.tom.name) + ".</p><div style=\"display:flex;gap:10px;align-items:center;margin-top:14px\"><input type=\"range\" id=\"thr\" min=\"5\" max=\"50\" step=\"5\" value=\"" + S.rules.manager_amount_change_pct + '"><b id="thrv" style="font:700 22px var(--serif);min-width:56px">' + S.rules.manager_amount_change_pct + "%</b></div>" +
       '<h2 style="margin-top:20px">Promises that need approval</h2><p class="sub" style="font-size:13px">An email may only contain these if the customer and the rep agreed on the call.</p><div class="chips" id="gated">' + S.gated.map(function (g, k) { return '<span class="chip" style="padding-left:9px">' + esc(g) + ' <button data-gate="' + k + '" style="border:0;background:none;color:var(--faint);padding:0 0 0 2px" title="Remove">×</button></span>'; }).join("") + '</div><div class="editor"><input id="newgate" placeholder="e.g. free onboarding"><button class="btn sm" data-act="addgate">Add</button></div></div>';
-    h += '<div class="card"><h2>Connectors</h2>' + [["Fireflies, Gong, Otter", "Transcripts arrive by webhook", 0], ["HubSpot", "Deals, notes · idempotency keys, read-back", 0], ["Asana", "Tasks for our side only", 0], ["Gmail", "Drafts only, no send scope", 0], ["Claude", "Recorded outputs in this demo", 1]].map(function (x) {
+    h += '<div class="card"><h2>Connectors</h2>' + [["Zoom, Google Meet, Gong, Fireflies", "Transcripts by webhook or API, parsed to one shape", 0], ["HubSpot, Pipedrive, Salesforce", "Deals, notes, tasks · idempotency keys, read-back", 0], ["Asana", "Tasks for our side only", 0], ["Gmail", "Drafts only, no send scope", 0], ["Claude", "Recorded outputs in this demo", 1]].map(function (x) {
       return '<div class="conn"><div><b>' + x[0] + '</b><div style="font-size:12px;color:var(--mute)">' + x[1] + '</div></div><span class="tag' + (x[2] ? "" : " on") + '">' + (x[2] ? "replay" : "mock") + "</span></div>";
     }).join("") + '<h2 style="margin-top:18px">Before the model</h2><p style="font-size:13px;color:var(--ink2);margin:6px 0 0">Phone numbers, card numbers and email addresses are removed from the transcript before it is sent. Evidence quotes are checked against the redacted text.</p></div></div>';
     h += '<div class="card" style="margin-top:16px"><h2>Activity</h2><ul class="list">' + S.log.slice().reverse().slice(0, 12).map(function (l) { return "<li><b>" + esc(first(l.who)) + "</b> " + esc(l.what) + (l.call ? ' <span style="color:var(--faint)">· ' + esc(l.call) + "</span>" : "") + "</li>"; }).join("") + "</ul></div>";
@@ -376,7 +376,7 @@
   /* ------------------------------------------------------------ routing and events */
   function render() {
     var parts = ((location.hash.slice(1) || "calls").split("?")[0] || "calls").split("/");
-    S.view = parts[0] === "call" ? "call" : ["calls", "approvals", "rules", "evals"].indexOf(parts[0]) >= 0 ? parts[0] : "calls";
+    S.view = parts[0] === "call" ? "call" : ["calls", "approvals", "rules", "evals", "sources", "crm", "admin"].indexOf(parts[0]) >= 0 ? parts[0] : "calls";
     if (S.view === "call") {
       if (S.call !== parts[1]) { S.call = parts[1]; S.focus = null; S.focusLine = null; S.edit = null; }
       if (parts[2] && S.focus !== parts[2] && !render.seen) { S.focus = parts[2]; var c = callById(S.call), i = c && c.items.filter(function (x) { return x.id === parts[2]; })[0]; S.focusLine = i ? i.line : null; }
@@ -384,6 +384,8 @@
     }
     render.seen = location.hash;
     renderWho();
+    var OPS = window.DebriefOps;
+    if (OPS && OPS[S.view]) { $("#view").innerHTML = OPS[S.view](D); return; }
     ({ calls: renderCalls, call: renderCall, approvals: renderApprovals, rules: renderRules, evals: renderEvals })[S.view]();
   }
   window.addEventListener("hashchange", function () { render.seen = null; render(); window.scrollTo(0, 0); });

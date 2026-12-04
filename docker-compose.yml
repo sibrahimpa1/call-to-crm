@@ -1,0 +1,5 @@
+services:
+  debrief:
+    build: .
+    ports: ["8002:8000"]
+    volumes: ["./var:/app/var"]

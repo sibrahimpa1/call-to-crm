@@ -175,3 +175,11 @@ table.t th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:va
 #toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;transition:.2s;pointer-events:none;z-index:50;max-width:90vw}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 @media (max-width:1000px){.ws,.cols2,.grid3{grid-template-columns:1fr}.week{grid-template-columns:1fr 1fr}.db{position:static}.lines,.dbscroll{max-height:none}#top{flex-wrap:wrap;padding:10px 16px}main{padding:18px 16px 80px}}
+/* Sources, CRM sync and Admin */
+pre.code{background:var(--sunk);border-radius:10px;padding:10px 12px;font:11.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto;margin:8px 0 0}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:14px}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:18px}
+.kpi .v{font:700 26px var(--serif)}.kpi .l{font-size:12.5px;color:var(--mute)}
+.tag.on{background:var(--theirs-soft);color:var(--theirs)}
+.logline{font:11.5px/1.5 var(--mono);padding:2px 0;border-bottom:1px solid var(--line2)}.logline span{color:var(--mute)}
+@media (max-width:900px){.grid4,.kpis{grid-template-columns:repeat(2,1fr)}}
