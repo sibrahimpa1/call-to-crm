@@ -29,6 +29,10 @@ jobs:
         run: python -m debrief eval > /dev/null
       - name: Offline demo
         run: python -m debrief demo
+      - name: Service week (risk watch, alerts, webhooks)
+        run: python -m debrief service-demo
+      - name: Worker tick
+        run: DEBRIEF_DB=/tmp/worker.db python -m debrief worker --once
       - name: Live demo page is up to date
         run: |
           cp site/index.html /tmp/site.html

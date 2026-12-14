@@ -18,6 +18,19 @@ PRICE_PRESSURE = re.compile(r"\b(lower price|cheaper|discount|match (their|that)
 WEIGHTS = {"competitor": 15, "price_pressure": 10, "close_slipped": 20, "amount_down": 15, "approver_absent": 20,
            "single_threaded": 10, "customer_promise_due": 10, "followups_overdue": 10, "quiet": 15, "rep_talked": 5, "flagged": 5}
 LEVELS = ((45, "high"), (25, "medium"), (0, "low"))
+NEXT = {  # what usually moves each signal, shown next to it; code picks it, nobody has to remember
+    "competitor": "Ask what they liked in the other demo and send a side-by-side on the points they named.",
+    "price_pressure": "Hold price; trade on term or scope, and bring the manager in before offering anything.",
+    "close_slipped": "Agree a dated plan back to signature with the customer, in writing.",
+    "amount_down": "Check whether scope shrank or the price moved, and note which in the CRM.",
+    "approver_absent": "Get the person who signs onto the next call, even for ten minutes.",
+    "single_threaded": "Meet a second person on their side: finance, IT or the user team.",
+    "customer_promise_due": "Nudge the customer today; their promise gates the next step.",
+    "followups_overdue": "Review and sync the call so the tasks reach the task tool.",
+    "quiet": "Book the next meeting; a deal with no date set tends to slide.",
+    "rep_talked": "Next call, ask more and talk less: aim for under half.",
+    "flagged": "Plan an answer for this before the next call.",
+}
 QUIET_DAYS = 7
 REP_SHARE = 60
 
@@ -27,7 +40,7 @@ def _ev(entry, idx):
         return None
     ln = entry["lines"][idx]
     c = entry["call"]
-    return {"call": c["id"], "t": ln["t"], "who": c["speakers"].get(ln["who"], ln["who"]), "text": ln["text"]}
+    return {"call": c["id"], "line": idx, "t": ln["t"], "who": c["speakers"].get(ln["who"], ln["who"]), "text": ln["text"]}
 
 
 def _days(a, b):
@@ -40,7 +53,7 @@ def assess(deal_id, deal, entries, today):
     sig = []
 
     def add(kind, text, ev=None, weight=None):
-        sig.append({"kind": kind, "text": text, "evidence": ev, "weight": weight if weight is not None else WEIGHTS[kind]})
+        sig.append({"kind": kind, "text": text, "evidence": ev, "weight": weight if weight is not None else WEIGHTS[kind], "next": NEXT[kind]})
 
     named = {deal.get("competitor")} - {None}
     for e in calls:
@@ -52,7 +65,7 @@ def assess(deal_id, deal, entries, today):
         for i, ln in enumerate(e["lines"]):
             if ln["who"] in TEAM:
                 continue
-            hit = next((n for n in named if n and n.lower() in ln["text"].lower()), None)
+            hit = next((n for n in sorted(named) if n and n.lower() in ln["text"].lower()), None)
             if (hit or COMPETITOR_SAID.search(ln["text"])) and "competitor" not in seen:
                 seen.add("competitor")
                 add("competitor", f"{hit or 'Another vendor'} came up on the call.", _ev(e, i))
@@ -69,7 +82,7 @@ def assess(deal_id, deal, entries, today):
                 if d >= 14:
                     add("close_slipped", f"Close date moves {d} days, from {deal['close_date']} to {it['to']}.", _ev(e, it["line"]))
             if it["field"] == "amount" and deal.get("amount") and it["to"] and it["to"] < deal["amount"]:
-                pct = round(100 * (deal["amount"] - it["to"]) / deal["amount"])
+                pct = int(100 * (deal["amount"] - it["to"]) / deal["amount"] + 0.5)
                 add("amount_down", f"Amount drops {pct}%, from ${deal['amount']:,} to ${it['to']:,}.", _ev(e, it["line"]))
 
     speakers = {w for e in calls for w in e["call"]["speakers"] if w not in TEAM}

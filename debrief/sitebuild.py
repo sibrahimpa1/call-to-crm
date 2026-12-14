@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from . import evals
+from . import evals, risk
 from .data import CONTACTS, DEALS, RULES, STAGES, TEAM, TODAY
 from .desk import RECORDED, Desk
 from .rules import GATED
@@ -32,7 +32,9 @@ def payload():
                       "summary": RECORDED.get(cid, {}).get("summary")})
     return {"today": TODAY, "team": TEAM, "contacts": CONTACTS, "deals": DEALS, "crm": d.crm.deals, "stages": STAGES, "rules": RULES,
             "gated": GATED, "calls": calls, "tasks": d.tasks.tasks, "drafts": d.mail.drafts, "notes": d.crm.notes, "log": d.log,
-            "evals": evals.run(), "svc": svc_payload()}
+            "evals": evals.run(), "svc": svc_payload(),
+            "risk": sorted([risk.assess(dl, d.crm.get(dl), [e for e in d.calls.values() if e["call"]["deal"] == dl], TODAY) for dl in DEALS],
+                           key=lambda r: -r["score"]), "risk_weights": risk.WEIGHTS}
 
 
 def svc_payload():

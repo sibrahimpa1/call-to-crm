@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from debrief import rules
+from debrief import risk, rules, search
 from debrief import transcript as T
 from debrief.data import CALLS, CONTACTS, DEALS, RULES, STAGES, TEAM
 from debrief.desk import RECORDED
@@ -40,7 +40,48 @@ def cases():
     return out
 
 
+QUERIES = ["competitor", "price", "security", '"sign before"', "budget", "who decides", "Corvid", "next year", "export", "the", "$48,000",
+           "timeline", "integration NetSuite", '"fourteen-clinic quote"', "decision", "send", "promised sample"]
+
+
+def search_cases():
+    from debrief.desk import Desk
+    d = Desk()
+    entries = [{"call": {k: e["call"][k] for k in ("id", "deal", "title", "at", "speakers")} | {"failed": e["call"].get("failed")},
+                "lines": e.get("lines", []), "items": [{"id": i["id"], "line": i.get("line")} for i in e["items"]]} for e in d.calls.values()]
+    return [{"kind": "search", "entries": entries, "q": q, "who": who, "deal": deal}
+            for q in QUERIES for who in (None, "customer", "team") for deal in (None, "D-204")]
+
+
+def risk_cases():
+    from debrief.desk import Desk
+    states = [Desk()]
+    d = Desk()                                   # reviews under way: rejections, a synced call, an edited amount
+    for cid, pick in (("C-101", lambda i: i.get("field") == "competitor"), ("C-102", lambda i: i.get("field") == "close_date"),
+                      ("C-104", lambda i: i.get("field") == "decision_maker" or i["kind"] == "risk")):
+        for it in d.calls[cid]["items"]:
+            if pick(it):
+                d.decide(it["id"], "maya", False)
+    d.accept_clean("C-105", "maya")
+    d.sync("C-105", "maya")
+    am = next(i for i in d.calls["C-104"]["items"] if i.get("field") == "amount")
+    d.edit(am["id"], "maya", to=13500)
+    states.append(d)
+    out = []
+    for desk in states:
+        for day in ("2026-11-27", "2026-11-30", "2026-12-09"):
+            for dl in DEALS:
+                ents = [{"call": e["call"], "lines": e.get("lines", []), "items": e["items"], "status": e["status"], "stats": e.get("stats")}
+                        for e in desk.calls.values() if e["call"]["deal"] == dl]
+                out.append({"kind": "risk", "dealId": dl, "deal": desk.crm.get(dl), "entries": ents, "today": day})
+    return out
+
+
 def python_result(c):
+    if c["kind"] == "risk":
+        return risk.assess(c["dealId"], c["deal"], c["entries"], c["today"])
+    if c["kind"] == "search":
+        return search.search(c["entries"], c["q"], who=c["who"], deal=c["deal"])
     call = dict(c["call"], id="X", deal="D")
     if c["kind"] == "crm":
         ev = c["call"]["lines"][c["line"]]["text"] if c["line"] is not None else "words that are not in this call at all"
@@ -52,7 +93,7 @@ def python_result(c):
 def test_browser_rules_match_python():
     if not shutil.which("node"):
         pytest.skip("needs node")
-    cs = cases()
+    cs = cases() + search_cases() + risk_cases()
     D = {"team": TEAM, "contacts": CONTACTS, "stages": STAGES, "rules": RULES, "gated": rules.GATED}
     with tempfile.TemporaryDirectory() as tmp:
         cin, cout = Path(tmp) / "c.json", Path(tmp) / "o.json"
@@ -63,6 +104,9 @@ def test_browser_rules_match_python():
     assert len(got) == len(cs) > 250
     for c, js in zip(cs, got):
         want = python_result(c)
+        if c["kind"] in ("search", "risk"):
+            assert js == want, (c.get("q") or c.get("dealId"), c.get("today"), js, want)
+            continue
         assert js["problems"] == want["problems"], (c.get("field") or "email", c.get("value"), js, want)
         if "needs" in want:
             assert js["needs"] == want["needs"]
