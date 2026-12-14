@@ -47,6 +47,7 @@
       return '<button data-user="' + u + '" class="' + (S.user === u ? "on" : "") + '" title="' + esc(D.team[u].title) + '"><span class="av' + (u === "tom" ? " mgr" : "") + '">' + initials(u) + "</span>" + first(u) + " · " + (u === "tom" ? "Manager" : "AE") + "</button>";
     }).join("");
     var n = awaiting().length; $("#apcount").textContent = n ? n : "";
+    $("#riskcount").textContent = liveRisk().filter(function (r) { return r.level === "high"; }).length || "";
     document.querySelectorAll("#nav a").forEach(function (a) { a.classList.toggle("on", a.dataset.v === S.view || (S.view === "call" && a.dataset.v === "calls")); });
   }
 
@@ -58,6 +59,10 @@
       var end = k + 1 < c.lines.length ? c.lines[k + 1].t : c.duration;
       return '<i style="width:' + (100 * Math.max(1, end - (k ? l.t : 0)) / tot).toFixed(2) + "%;background:" + (ours(l.who) ? "var(--ours)" : "var(--theirs)") + '"></i>';
     }).join("") + "</div>";
+  }
+  function riskChip(deal) {
+    var r = R.assess(deal, S.crm[deal], entriesFor(deal), D.today, { team: D.team, contacts: D.contacts });
+    return r.level === "low" ? "" : '<a class="riskchip ' + r.level + '" href="#deals/' + deal + '" title="' + esc(r.signals.map(function (s) { return s.text; }).join(" ")) + '">' + r.level + " risk · " + r.score + "</a>";
   }
   function renderCalls() {
     var all = S.calls, by = {}, tally = { review: 0, manager: 0, ready: 0, synced: 0, failed: 0 };
@@ -72,7 +77,7 @@
       return '<div class="day' + (iso === D.today ? " today" : "") + '"><h3><b>' + DOW[d.getDay()] + "</b> " + MON[d.getMonth()] + " " + d.getDate() + (iso === D.today ? " · today" : "") + "</h3>" +
         (cs.length ? cs.map(function (c) {
           var st = status(c), n = counts(c), deal = S.crm[c.deal];
-          return '<a class="cc" href="#call/' + c.id + '"><div class="t">' + c.at.slice(11, 16) + " · " + (c.duration ? Math.round(c.duration / 60) + " min · " : "") + esc(c.source) + (c.at.slice(0, 10) !== iso ? " · " + d8(c.at) : "") + "</div><h4>" + esc(deal.company) + '</h4><span class="pill ' + st + '">' + STATUS[st] + "</span>" +
+          return '<a class="cc" href="#call/' + c.id + '"><div class="t">' + c.at.slice(11, 16) + " · " + (c.duration ? Math.round(c.duration / 60) + " min · " : "") + esc(c.source) + (c.at.slice(0, 10) !== iso ? " · " + d8(c.at) : "") + "</div><h4>" + esc(deal.company) + '</h4><span class="pill ' + st + '">' + STATUS[st] + "</span> " + riskChip(c.deal).replace(/<a /, "<span ").replace(/<\/a>/, "</span>") +
             talkBar(c) + '<div class="flags">' + (st === "failed" ? "Recorder captured no audio" :
               (n.block ? '<span class="flag"><span class="dot" style="background:var(--bad)"></span>' + n.block + " blocked</span>" : "") +
               (n.conflict ? '<span class="flag"><span class="dot" style="background:var(--warn)"></span>' + n.conflict + " conflict</span>" : "") +
@@ -108,7 +113,7 @@
     var c = callById(S.call);
     if (!c) { location.hash = "#calls"; return; }
     var deal = S.crm[c.deal], st = status(c);
-    var h = '<div class="callhead"><div style="flex:1"><a class="back" href="#calls">← This week</a><h1 style="margin-top:6px">' + esc(c.title) + '</h1><div class="meta"><span class="pill ' + st + '">' + STATUS[st] + "</span><span>" + esc(deal.name) + "</span><span>·</span><span>" + esc(deal.stage) + (deal.amount ? " · " + money(deal.amount) : "") + "</span><span>·</span><span>" + d8(c.at) + " " + c.at.slice(11, 16) + "</span>" + (c.duration ? "<span>·</span><span>" + Math.round(c.duration / 60) + " min, " + esc(c.source) + "</span>" : "") + "</div></div></div>";
+    var h = '<div class="callhead"><div style="flex:1">' + '<span style="float:right">' + riskChip(c.deal) + '</span><a class="back" href="#calls">← This week</a><h1 style="margin-top:6px">' + esc(c.title) + '</h1><div class="meta"><span class="pill ' + st + '">' + STATUS[st] + "</span><span>" + esc(deal.name) + "</span><span>·</span><span>" + esc(deal.stage) + (deal.amount ? " · " + money(deal.amount) : "") + "</span><span>·</span><span>" + d8(c.at) + " " + c.at.slice(11, 16) + "</span>" + (c.duration ? "<span>·</span><span>" + Math.round(c.duration / 60) + " min, " + esc(c.source) + "</span>" : "") + "</div></div></div>";
     if (c.failed) {
       h += '<div class="failbox"><div class="big">No transcript</div><p style="font-size:16px">' + esc(c.failed) + '</p><p class="sub">Nothing was sent to the model and nothing will be written to the CRM for this call.</p><div style="display:flex;gap:8px;justify-content:center;margin-top:18px"><button class="btn primary" data-act="refetch">Fetch again from ' + esc(c.source) + '</button><button class="btn" data-act="manual">Add notes by hand</button></div></div>';
       $("#view").innerHTML = h; return;
@@ -348,11 +353,27 @@
 
   /* ------------------------------------------------------------ rules */
   function recheckAll() { S.calls.forEach(function (c) { if (c.status === "synced") return; c.items.forEach(function (i) { if (i.kind === "crm" || i.kind === "email") { var was = i.state; recheck(c, i); if (blocked(i) && was !== "proposed" && was !== "rejected") { i.state = "proposed"; } } }); }); }
+  function whatIf(pct) {
+    var rows = [];
+    S.calls.forEach(function (c) {
+      if (status(c) === "synced" || c.failed) return;
+      c.items.forEach(function (i) {
+        if (i.kind !== "crm" || i.field !== "amount" || (i.state !== "proposed" && i.state !== "awaiting_manager") || i.to == null) return;
+        var a = S.crm[c.deal].amount; if (!a) return;
+        var ch = Math.round(100 * (i.to - a) / a), now = Math.abs(ch) >= S.rules.manager_amount_change_pct, would = Math.abs(ch) >= pct;
+        rows.push('<li><span><b>' + esc(S.crm[c.deal].company) + "</b> " + money(a) + " → " + money(i.to) + ' <span style="color:var(--mute)">(' + (ch > 0 ? "+" : "") + ch + "%)</span></span>" +
+          '<span class="chg ' + (would === now ? "same" : would ? "to" : "off") + '">' + (would === now ? (now ? "Tom, as now" : "rep, as now") : would ? "would go to Tom" : "rep could accept") + "</span></li>");
+      });
+    });
+    var changed = pct !== S.rules.manager_amount_change_pct;
+    return '<div class="lbl">What-if on open amount changes</div><ul class="list" style="margin:6px 0">' + (rows.join("") || '<li style="color:var(--mute)">No open amount changes.</li>') + "</ul>" +
+      (changed ? '<button class="btn primary sm" data-act="apply-thr">Apply ' + pct + "% and re-check every call</button>" : '<span style="font-size:12px;color:var(--mute)">Drag to preview; nothing changes until you apply.</span>');
+  }
   function renderRules() {
     var h = "<h1>Rules</h1><p class=\"sub\">What code checks before anything reaches the CRM. Change a setting and every open call is re-checked at once.</p>";
     h += '<div class="grid3"><div class="card"><h2>Pipeline</h2><div class="stagepath">' + D.stages.map(function (s) { return '<span class="' + (S.rules.manager_for_stage.indexOf(s) >= 0 ? "mgr" : "") + '">' + s + "</span>"; }).join("") + '</div><ul class="list" style="font-size:13px">' +
       "<li>A deal moves forward one stage per call at most.</li><li>Proposal needs an amount and a close date; Negotiation also needs a decision maker.</li><li>Closed Won needs the customer agreeing on the call, and the manager.</li><li>Amounts must be said on the call. Close dates are worked out by code from what was said, relative to the call date.</li></ul></div>";
-    h += '<div class="card"><h2>Manager approval</h2><p class="sub" style="font-size:13px">Amount changes at or above this go to ' + esc(D.team.tom.name) + ".</p><div style=\"display:flex;gap:10px;align-items:center;margin-top:14px\"><input type=\"range\" id=\"thr\" min=\"5\" max=\"50\" step=\"5\" value=\"" + S.rules.manager_amount_change_pct + '"><b id="thrv" style="font:700 22px var(--serif);min-width:56px">' + S.rules.manager_amount_change_pct + "%</b></div>" +
+    h += '<div class="card"><h2>Manager approval</h2><p class="sub" style="font-size:13px">Amount changes at or above this go to ' + esc(D.team.tom.name) + ".</p><div style=\"display:flex;gap:10px;align-items:center;margin-top:14px\"><input type=\"range\" id=\"thr\" min=\"5\" max=\"50\" step=\"5\" value=\"" + (S.thrPreview || S.rules.manager_amount_change_pct) + '"><b id="thrv" style="font:700 22px var(--serif);min-width:56px">' + (S.thrPreview || S.rules.manager_amount_change_pct) + '%</b></div><div class="whatif" id="whatif">' + whatIf(S.thrPreview || S.rules.manager_amount_change_pct) + "</div>" +
       '<h2 style="margin-top:20px">Promises that need approval</h2><p class="sub" style="font-size:13px">An email may only contain these if the customer and the rep agreed on the call.</p><div class="chips" id="gated">' + S.gated.map(function (g, k) { return '<span class="chip" style="padding-left:9px">' + esc(g) + ' <button data-gate="' + k + '" style="border:0;background:none;color:var(--faint);padding:0 0 0 2px" title="Remove">×</button></span>'; }).join("") + '</div><div class="editor"><input id="newgate" placeholder="e.g. free onboarding"><button class="btn sm" data-act="addgate">Add</button></div></div>';
     h += '<div class="card"><h2>Connectors</h2>' + [["Zoom, Google Meet, Gong, Fireflies", "Transcripts by webhook or API, parsed to one shape", 0], ["HubSpot, Pipedrive, Salesforce", "Deals, notes, tasks · idempotency keys, read-back", 0], ["Asana", "Tasks for our side only", 0], ["Gmail", "Drafts only, no send scope", 0], ["Claude", "Recorded outputs in this demo", 1]].map(function (x) {
       return '<div class="conn"><div><b>' + x[0] + '</b><div style="font-size:12px;color:var(--mute)">' + x[1] + '</div></div><span class="tag' + (x[2] ? "" : " on") + '">' + (x[2] ? "replay" : "mock") + "</span></div>";
@@ -374,22 +395,136 @@
   }
 
   /* ------------------------------------------------------------ routing and events */
+  /* ------------------------------------------------------------ deals: the risk board */
+  function entriesFor(deal) {
+    return S.calls.filter(function (c) { return c.deal === deal; }).map(function (c) {
+      return { call: c, lines: c.lines, items: c.items, status: status(c), stats: c.stats };
+    });
+  }
+  function liveRisk() {
+    var RD = { team: D.team, contacts: D.contacts };
+    return Object.keys(S.crm).map(function (d) { return R.assess(d, S.crm[d], entriesFor(d), D.today, RD); })
+      .sort(function (a, b) { return b.score - a.score; });
+  }
+  var LVC = { high: "var(--bad)", medium: "var(--warn)", low: "var(--ok)" };
+  function dial(r) { return '<div class="dial" style="background:conic-gradient(' + LVC[r.level] + " 0 " + r.score + '%,var(--sunk) 0)"><b>' + r.score + "</b></div>"; }
+  var KIND = { competitor: "Competitor", price_pressure: "Price", close_slipped: "Slipping", amount_down: "Smaller", approver_absent: "Signer absent", single_threaded: "One contact",
+               customer_promise_due: "Customer owes", followups_overdue: "We owe", quiet: "Quiet", rep_talked: "Talk share", flagged: "Flagged on call" };
+  function renderDeals(sel) {
+    var live = liveRisk(), was = {};
+    D.risk.forEach(function (r) { was[r.deal] = r.score; });
+    var hi = live.filter(function (r) { return r.level === "high"; }).length;
+    var cur = live.filter(function (r) { return r.deal === sel; })[0] || live[0];
+    var h = '<h1 data-g="deals">Deals at risk</h1><p class="sub">Code reads every call on a deal and the CRM, and adds up the signals that predict a slip. Each one quotes the line behind it and says what usually moves it. Review a call and the board changes with it.</p>';
+    h += '<div class="board"><div>' + live.map(function (r) {
+      var d = r.score - (was[r.deal] || 0);
+      return '<a class="dl' + (r === cur ? " on" : "") + '" href="#deals/' + r.deal + '">' + dial(r) + "<div><h4>" + esc(r.company) + '</h4><div class="m">' + esc(r.stage) + (r.amount ? " · " + money(r.amount) : "") + " · " + r.signals.length + " signal" + (r.signals.length === 1 ? "" : "s") + "</div></div>" +
+        '<div style="text-align:right"><span class="lv ' + r.level + '">' + r.level + "</span>" + (d ? '<div class="delta ' + (d > 0 ? "up" : "down") + '">' + (d > 0 ? "▲ +" : "▼ ") + d + " since 08:00</div>" : "") + "</div></a>";
+    }).join("") + '<p class="sub" style="font-size:12.5px">The daily watch ran at 08:00 and posted to #deal-desk once per new risk; the scores here are live.</p></div>';
+    h += "<div>";
+    if (cur) {
+      var tot = cur.signals.reduce(function (a, s) { return a + s.weight; }, 0) || 1;
+      h += '<div class="card" style="padding:16px 18px"><div style="display:flex;gap:14px;align-items:center">' + dial(cur) + '<div style="flex:1"><h2>' + esc(cur.name) + '</h2><div class="m" style="font-size:13px;color:var(--mute)">' + esc(first(cur.owner)) + "’s deal · calls " + cur.calls.join(", ") + '</div></div><span class="lv ' + cur.level + '">' + cur.level + " risk</span></div>" +
+        (cur.signals.length ? '<div class="stack" title="What makes up the score">' + cur.signals.map(function (s) { return '<i title="' + esc(KIND[s.kind]) + " +" + s.weight + '" style="width:' + (100 * s.weight / tot).toFixed(1) + "%;background:" + (s.evidence ? "var(--theirs)" : "var(--ours)") + '"></i>'; }).join("") + "</div>" +
+          '<div style="font-size:12px;color:var(--mute)">' + cur.signals.map(function (s) { return esc(KIND[s.kind]) + " +" + s.weight; }).join(" · ") + "</div>" : '<p class="sub">Nothing on this deal’s calls or in the CRM points to a slip.</p>') + "</div>";
+      h += '<div style="margin-top:12px" data-g="signals">' + cur.signals.map(function (s) {
+        var e = s.evidence;
+        return '<div class="sig"><div class="w">+' + s.weight + "<small>" + esc(KIND[s.kind]) + "</small></div><div><h4>" + esc(s.text) + "</h4>" +
+          (e ? "<blockquote>“" + esc(e.text) + "” <span style=\"font:12px var(--sans);color:var(--mute)\">— " + esc(e.who) + ", " + mmss(e.t) + '</span><a href="#call/' + e.call + "/L" + e.line + '">open the call at ' + mmss(e.t) + " →</a></blockquote>" : "") +
+          '<div class="nx"><b>Next:</b> ' + esc(s.next) + "</div></div></div>";
+      }).join("") + "</div>";
+      var msgs = (D.svc.slack || []).filter(function (m) { return m.text.indexOf(cur.company) === 0; });
+      if (msgs.length) h += '<div class="card" style="margin-top:12px"><div class="lbl">Posted by the watch</div>' + msgs.map(function (m) { return '<div class="slackmsg"><span class="sq">#</span><div><b>' + esc(m.channel) + "</b> · Debrief<div>" + esc(m.text) + "</div></div></div>"; }).join("") + "</div>";
+    }
+    h += "</div></div>";
+    $("#view").innerHTML = h;
+  }
+
+  /* ------------------------------------------------------------ ask the calls */
+  var EXAMPLES = ["competitor", "security", "\"sign before\"", "budget", "who decides", "integration", "timeline"];
+  function hl(text, terms) {
+    var out = esc(text);
+    terms.forEach(function (t) {
+      var w = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      var re = t.indexOf(" ") >= 0 || !/^[a-z0-9]+$/i.test(t) ? new RegExp("(" + w + ")", "ig") : new RegExp("\\b(" + w.replace(/(ing|ed|es|s|e)$/, "") + "[a-z]*)", "ig");
+      out = out.replace(re, "<mark>$1</mark>");
+    });
+    return out;
+  }
+  function renderAsk(qs) {
+    var q = qs.q || "", who = qs.who || "", deal = qs.deal || "";
+    var link = function (o) { var p = { q: q, who: who, deal: deal }; Object.keys(o).forEach(function (k) { p[k] = o[k]; }); return "#ask?" + Object.keys(p).filter(function (k) { return p[k]; }).map(function (k) { return k + "=" + encodeURIComponent(p[k]); }).join("&"); };
+    var h = '<h1>Ask the calls</h1><p class="sub">Every line said on this week’s calls, searched as the transcript was stored: after phone numbers, cards and emails were removed. A few sales words widen to what people actually say (price finds cost and rate; security finds SSO and SOC 2). Use quotes for an exact phrase.</p>';
+    h += '<div class="askhead"><div class="seg">' + [["", "Anyone"], ["customer", "The customer"], ["team", "Us"]].map(function (x) { return '<button data-go="' + link({ who: x[0] }) + '" class="' + (who === x[0] ? "on" : "") + '">' + x[1] + "</button>"; }).join("") + "</div>" +
+      '<select id="askdeal" aria-label="Deal"><option value="">Every deal</option>' + Object.keys(S.crm).map(function (d) { return '<option value="' + d + '"' + (d === deal ? " selected" : "") + ">" + esc(S.crm[d].company) + "</option>"; }).join("") + "</select></div>";
+    h += '<div class="sugg">' + EXAMPLES.map(function (x) { return '<a href="' + link({ q: x }) + '">' + esc(x) + "</a>"; }).join("") + "</div>";
+    if (!q) { $("#view").innerHTML = h + '<div class="failbox"><div class="big" style="font-size:26px">What did they say about…</div><p class="sub">Type in the bar at the top, or pick a question above.</p></div>'; return; }
+    var entries = S.calls.map(function (c) { return { call: c, lines: c.lines, items: c.items }; });
+    var r = R.search(entries, q, who || null, deal || null, D.team, 40);
+    h += '<p style="font-size:13px;color:var(--mute)"><b style="color:var(--ink)">' + r.total + "</b> line" + (r.total === 1 ? "" : "s") + " match “" + esc(q) + "”" + (who ? " from " + (who === "team" ? "us" : "the customer") : "") + (deal ? " on " + esc(S.crm[deal].company) : "") + "</p>";
+    if (!r.total) h += '<div class="failbox"><div class="big" style="font-size:24px">Nobody said that</div><p class="sub">No line on these calls matches. Try a shorter word, or one of the questions above.</p></div>';
+    h += r.hits.map(function (x) {
+      var c = callById(x.call);
+      return '<a class="hit" href="#call/' + x.call + "/L" + x.line + '"><div class="when"><b>' + esc(S.crm[x.deal].company) + "</b>" + d8(x.at) + " · " + mmss(x.t) + "<br>" + esc(c.source) + '</div><div><div class="by ' + (x.customer ? "c" : "o") + '">' + esc(x.who) + "</div><q>" + hl(x.text, x.matched) + "</q>" +
+        (x.items.length ? '<div class="tags" style="margin-top:6px">' + x.items.map(function (id) { var it = c.items.filter(function (i) { return i.id === id; })[0]; return "<span>" + esc(itemLabel(it)) + "</span>"; }).join("") + "</div>" : "") + "</div></a>";
+    }).join("");
+    $("#view").innerHTML = h;
+  }
+
+  /* ------------------------------------------------------------ first-run coach */
+  var TOUR = [
+    ["calls", ".week", "Your week of calls", "Each card is a recorded call. Claude proposed CRM changes, tasks and an email; code checked every one against the transcript."],
+    ["call/C-102", ".db", "Review a call", "Click a proposal to see the line it quotes. The amount needs Tom, and someone changed it in the CRM after the call: pick which value to keep."],
+    ["deals/D-204", "[data-g=signals]", "Deals at risk", "Code adds up what predicts a slip, from every call and the CRM: a competitor, a slipping date, a signer nobody has met. Each signal quotes the call and says what to do."],
+    ["ask?q=competitor&who=customer", ".hit", "Ask the calls", "Search every line said this week. Click a result to open the call at that moment."],
+    ["rules", "#thr", "Try a what-if", "Drag the manager threshold: you see which open changes would go to Tom before you apply it."],
+    ["admin", ".kpis", "Run it for real", "Jobs, retries, API keys, signed webhooks, Slack alerts and the audit trail behind the demo."]
+  ];
+  var KEY = "debrief.tour.v2";
+  function coach(k) {
+    var box = $("#coach");
+    document.querySelectorAll(".coached").forEach(function (x) { x.classList.remove("coached"); });
+    if (k == null || k >= TOUR.length) { box.hidden = true; try { localStorage.setItem(KEY, "done"); } catch (e) { /* private mode */ } return; }
+    var st = TOUR[k];
+    if (location.hash !== "#" + st[0]) { coach.next = k; location.hash = "#" + st[0]; return; }
+    var el = document.querySelector(st[1]);
+    if (el) { el.classList.add("coached"); el.scrollIntoView({ block: "center", behavior: "instant" }); }
+    box.innerHTML = "<h4>" + esc(st[2]) + "</h4><div>" + esc(st[3]) + '</div><div class="row"><span>' + (k + 1) + " of " + TOUR.length + '</span><div><button class="sk" data-coach="skip">Skip</button> <button class="nx" data-coach="' + (k + 1) + '">' + (k + 1 < TOUR.length ? "Next" : "Done") + "</button></div></div>";
+    box.hidden = false;
+    var b = el ? el.getBoundingClientRect() : null;
+    box.style.top = b ? Math.min(window.innerHeight - 190, Math.max(80, b.bottom + 12)) + "px" : "100px";
+    box.style.left = b ? Math.max(12, Math.min(window.innerWidth - 360, b.left)) + "px" : "24px";
+  }
+
   function render() {
-    var parts = ((location.hash.slice(1) || "calls").split("?")[0] || "calls").split("/");
-    S.view = parts[0] === "call" ? "call" : ["calls", "approvals", "rules", "evals", "sources", "crm", "admin"].indexOf(parts[0]) >= 0 ? parts[0] : "calls";
+    var parts = ((location.hash.slice(1) || "calls").split("?")[0] || "calls").split("/"), hq = {};
+    (location.hash.split("?")[1] || "").split("&").forEach(function (kv) { var p = kv.split("="); if (p[0]) hq[p[0]] = decodeURIComponent((p[1] || "").replace(/\+/g, " ")); });
+    S.view = parts[0] === "call" ? "call" : ["calls", "deals", "ask", "approvals", "rules", "evals", "sources", "crm", "admin"].indexOf(parts[0]) >= 0 ? parts[0] : "calls";
     if (S.view === "call") {
       if (S.call !== parts[1]) { S.call = parts[1]; S.focus = null; S.focusLine = null; S.edit = null; }
-      if (parts[2] && S.focus !== parts[2] && !render.seen) { S.focus = parts[2]; var c = callById(S.call), i = c && c.items.filter(function (x) { return x.id === parts[2]; })[0]; S.focusLine = i ? i.line : null; }
+      if (parts[2] && /^L\d+$/.test(parts[2]) && !render.seen) { S.focusLine = +parts[2].slice(1); var c1 = callById(S.call), hit1 = c1 && c1.items.filter(function (x) { return x.line === S.focusLine; })[0]; S.focus = hit1 ? hit1.id : null; }
+      else if (parts[2] && S.focus !== parts[2] && !render.seen) { S.focus = parts[2]; var c = callById(S.call), i = c && c.items.filter(function (x) { return x.id === parts[2]; })[0]; S.focusLine = i ? i.line : null; }
       if (parts[3] === "edit") S.edit = parts[2];
     }
     render.seen = location.hash;
     renderWho();
     var OPS = window.DebriefOps;
     if (OPS && OPS[S.view]) { $("#view").innerHTML = OPS[S.view](D); return; }
-    ({ calls: renderCalls, call: renderCall, approvals: renderApprovals, rules: renderRules, evals: renderEvals })[S.view]();
+    if (S.view === "deals") renderDeals(parts[1]);
+    else if (S.view === "ask") { renderAsk(hq); $("#q").value = hq.q || ""; }
+    else ({ calls: renderCalls, call: renderCall, approvals: renderApprovals, rules: renderRules, evals: renderEvals })[S.view]();
+    if (S.view === "call" && S.focusLine != null) { var fl = document.querySelector('[data-line="' + S.focusLine + '"]'); if (fl && !render.scrolled) { render.scrolled = true; fl.scrollIntoView({ block: "center" }); } }
+    if (coach.next != null) { var k = coach.next; coach.next = null; setTimeout(function () { coach(k); }, 30); }
   }
-  window.addEventListener("hashchange", function () { render.seen = null; render(); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", function () { render.seen = null; render.scrolled = false; window.scrollTo(0, 0); render(); });
+  $("#askbar").addEventListener("submit", function (e) { e.preventDefault(); var v = $("#q").value.trim(); if (v) location.hash = "#ask?q=" + encodeURIComponent(v); });
   document.addEventListener("click", function (e) {
+    var cz = e.target.closest("[data-coach]");
+    if (cz) { return coach(cz.dataset.coach === "skip" ? null : +cz.dataset.coach); }
+    var go = e.target.closest("[data-go]");
+    if (go) { location.hash = go.dataset.go; return; }
+    if (e.target.closest("[data-act=tour]")) { e.preventDefault(); return coach(0); }
+    if (e.target.closest("[data-act=apply-thr]")) { S.rules.manager_amount_change_pct = S.thrPreview; recheckAll(); toast("Applied: every open call re-checked at " + S.thrPreview + "%."); S.thrPreview = null; return render(); }
     var t = e.target.closest("[data-user],[data-act],[data-line],[data-item],[data-gate],.it,.mail,.aq");
     if (!t) return;
     if (t.dataset.user) { S.user = t.dataset.user; toast("Now working as " + name(S.user) + ", " + D.team[S.user].title + "."); return render(); }
@@ -426,7 +561,7 @@
     render();
   });
   document.addEventListener("input", function (e) {
-    if (e.target.id === "thr") { S.rules.manager_amount_change_pct = +e.target.value; $("#thrv").textContent = e.target.value + "%"; recheckAll(); renderWho(); }
+    if (e.target.id === "thr") { S.thrPreview = +e.target.value; $("#thrv").textContent = e.target.value + "%"; $("#whatif").innerHTML = whatIf(S.thrPreview); }
     if (e.target.id === "ed-body") {   // live check while typing
       var c = callById(S.call), i = c.items.filter(function (x) { return x.id === S.edit; })[0];
       var probs = R.checkEmail({ to: i.to, subject: i.subject, body: e.target.value }, { at: c.at, lines: c.lines, speakers: c.speakers }, dealAt(c), { team: D.team, contacts: D.contacts, gated: S.gated });
@@ -434,7 +569,11 @@
       if (ul) ul.outerHTML = html || "<ul class=\"probs\"></ul>"; else e.target.insertAdjacentHTML("afterend", '<div style="padding:0 13px">' + html + "</div>");
     }
   });
+  document.addEventListener("change", function (e) {
+    if (e.target.id === "askdeal") { var p = location.hash.split("?")[1] || ""; var o = {}; p.split("&").forEach(function (kv) { var x = kv.split("="); if (x[0]) o[x[0]] = x[1]; }); o.deal = e.target.value; location.hash = "#ask?" + Object.keys(o).filter(function (k) { return o[k]; }).map(function (k) { return k + "=" + o[k]; }).join("&"); }
+  });
   document.addEventListener("keydown", function (e) {
+    if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { e.preventDefault(); $("#q").focus(); return; }
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { if (e.key === "Escape") { S.edit = null; render(); } if (e.key === "Enter" && e.target.tagName === "INPUT" && S.edit) { var c0 = callById(S.call); save(c0, c0.items.filter(function (x) { return x.id === S.edit; })[0]); render(); } return; }
     if (S.view !== "call") return;
     var c = callById(S.call); if (!c || c.status === "synced" || c.failed) return;
@@ -454,5 +593,7 @@
     resolveConflict(ca, am, "call"); am.state = "awaiting_manager"; am.decided_by = "maya";
   }
   if (qs.as && D.team[qs.as]) S.user = qs.as;
+  var seenTour = null; try { seenTour = localStorage.getItem(KEY); } catch (e) { /* private mode */ }
   render();
+  if (!seenTour && !location.hash) setTimeout(function () { coach(0); }, 400);
 })();

@@ -4,25 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Debrief · meeting and call intelligence to your CRM</title>
-<meta name="description" content="Sales call transcripts become CRM updates, tasks and a follow-up draft. Claude proposes; code checks every item against the call; the rep and manager approve; sync is idempotent and read back.">
+<meta name="description" content="Sales call transcripts become CRM updates, tasks and a follow-up draft. Claude proposes; code checks every item against the call; the rep and manager approve; sync is idempotent and read back. A deal risk watch and a search across every call.">
 <style>/*CSS*/</style>
 </head>
 <body>
-<div id="banner">Demo on synthetic data: a made-up seller, Ledgerline, and its week of sales calls. Model output is recorded and replayed. <a href="https://github.com/sibrahimpa1/call-to-crm">Source on GitHub</a></div>
 <header id="top">
-  <a class="logo" href="#calls"><span class="mk">D</span><span>Debrief</span></a>
-  <nav id="nav">
-    <a href="#calls" data-v="calls">Calls</a>
-    <a href="#approvals" data-v="approvals">Approvals <span id="apcount"></span></a>
-    <a href="#rules" data-v="rules">Rules</a>
-    <a href="#evals" data-v="evals">Evals</a>
-    <a href="#sources" data-v="sources">Sources</a>
-    <a href="#crm" data-v="crm">CRM sync</a>
-    <a href="#admin" data-v="admin">Admin</a>
-  </nav>
+  <a class="logo" href="#calls"><span class="mk" aria-hidden="true"></span><span>Debrief</span></a>
+  <form id="askbar" role="search" autocomplete="off">
+    <span class="rec" aria-hidden="true"></span>
+    <input id="q" type="search" placeholder="Ask the calls: competitor, “sign before”, budget…" aria-label="Search what was said on every call">
+    <kbd>/</kbd>
+  </form>
   <div class="who" id="who"></div>
 </header>
+<p id="demo">Demo on synthetic data: a made-up seller, Ledgerline, and its week of sales calls. Model output is recorded and replayed. <a href="https://github.com/sibrahimpa1/call-to-crm">Source on GitHub</a> · <a href="#" data-act="tour">Take the tour</a></p>
 <main id="view"></main>
+<nav id="nav" aria-label="Sections">
+  <a href="#calls" data-v="calls"><i>◷</i>Week</a>
+  <a href="#deals" data-v="deals"><i>◭</i>Deals <span id="riskcount"></span></a>
+  <a href="#approvals" data-v="approvals"><i>✓</i>Approvals <span id="apcount"></span></a>
+  <a href="#ask" data-v="ask"><i>⌕</i>Ask</a>
+  <a href="#rules" data-v="rules"><i>§</i>Rules</a>
+  <a href="#evals" data-v="evals"><i>◎</i>Evals</a>
+  <a href="#sources" data-v="sources"><i>⇣</i>Sources</a>
+  <a href="#crm" data-v="crm"><i>⇄</i>CRM sync</a>
+  <a href="#admin" data-v="admin"><i>⚙</i>Admin</a>
+</nav>
+<div id="coach" role="dialog" aria-live="polite" hidden></div>
 <div id="toast" role="status"></div>
 <script>/*DATA*/</script>
 <script>/*RULES*/</script>

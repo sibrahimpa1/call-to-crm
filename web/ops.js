@@ -58,7 +58,7 @@
     var logs = S.logs.map(function (l) { var r = {}; Object.keys(l).forEach(function (k) { if (["level", "logger", "msg"].indexOf(k) < 0) r[k] = l[k]; }); return '<div class="logline">' + esc(l.level) + " " + esc(l.logger) + " " + esc(l.msg) + ' <span>' + esc(JSON.stringify(r)) + "</span></div>"; }).join("");
     return "<h1>Admin</h1><p class=\"sub\">Every arriving recording and every sync is a background job with an idempotency key. Failures retry with backoff; a job that can't succeed lands in the error queue for RevOps. Reps review their own deals, the manager approves the big changes, and every action is in a hash-chained audit log.</p>" +
       '<div class="kpis">' + kp(S.job_counts.done || 0, "jobs done") + kp(J.filter(function (j) { return j.attempts > 1 && j.status === "done"; }).length, "recovered on retry") + kp(S.job_counts.dropped || 0, "dropped by RevOps") +
-      kp(A.filter(function (a) { return a.action === "denied"; }).length, "refused by role") + kp(A.filter(function (a) { return a.action === "webhook.rejected"; }).length, "forged webhooks refused") + kp(S.audit_ok.ok ? "intact" : "broken", "audit chain") + "</div>" +
+      kp(A.filter(function (a) { return a.action === "denied"; }).length, "refused by role") + kp(A.filter(function (a) { return a.action === "webhook.rejected"; }).length, "webhooks refused (forged or stale)") + kp(S.audit_ok.ok ? "intact" : "broken", "audit chain") + "</div>" + platform(S) + '<h2 style="margin:26px 0 10px">Jobs, roles and the audit trail</h2>' +
       '<div class="cols2"><div class="card" style="padding:6px 10px"><h2 style="margin:8px">Jobs</h2><table class="t"><thead><tr><th>#</th><th>Kind</th><th>Status</th><th>Tries</th><th>For</th><th>Last error</th></tr></thead><tbody>' + jobs + "</tbody></table></div>" +
       '<div><div class="card" style="padding:6px 10px"><h2 style="margin:8px">Roles</h2><table class="t"><thead><tr><th>Permission</th>' + roles.map(function (r) { return "<th>" + esc(r) + "</th>"; }).join("") + "</tr></thead><tbody>" + mx + "</tbody></table></div>" +
       '<div class="card" style="padding:6px 10px;margin-top:16px"><h2 style="margin:8px">Integrations</h2><table class="t"><tbody>' + integ + "</tbody></table></div>" +
@@ -66,6 +66,42 @@
       '<div class="cols2"><div class="card" style="padding:6px 10px"><h2 style="margin:8px">Audit log</h2><table class="t"><tbody>' + aud + "</tbody></table></div>" +
       '<div class="card"><h2>Structured logs</h2><div style="max-height:560px;overflow:auto;margin-top:8px">' + logs + "</div></div></div>";
   }
+
+  function platform(S) {
+    var t = function (head, rows) { return '<table class="t"><thead><tr>' + head.map(function (x) { return "<th>" + x + "</th>"; }).join("") + "</tr></thead><tbody>" + rows.join("") + "</tbody></table>"; };
+    var when = function (ts) { if (!ts) return "—"; var d = new Date(ts * 1000); return d.toISOString().slice(5, 16).replace("T", " "); };
+    var keys = S.keys.map(function (k) { return "<tr><td><code>" + esc(k.prefix) + "…</code></td><td>" + esc(k.user_id) + "</td><td>" + esc(k.label) + "</td><td>" + (k.revoked_at ? "revoked" : "active") + "</td></tr>"; });
+    var subs = S.subscriptions.map(function (x) { return "<tr><td>" + esc(x.url) + "</td><td>" + x.events.map(function (e) { return "<code>" + esc(e) + "</code>"; }).join(" ") + "</td><td><code>" + esc(x.secret) + "</code></td></tr>"; });
+    var del = S.deliveries.map(function (d) { var b = JSON.parse(d.body); return "<tr><td><code>" + esc(b.event) + "</code></td><td>" + esc(b.id) + '</td><td style="font:11px var(--mono);color:var(--mute)">' + esc(d.headers["X-Debrief-Signature"].slice(0, 22)) + "…</td></tr>"; });
+    var hooks = S.webhook_log.map(function (w) { return "<tr><td>" + when(w.at) + "</td><td>" + esc(w.source) + "</td><td>" + pill(w.outcome === "accepted" ? "done" : w.outcome === "duplicate" ? "skipped" : "dead") + " " + esc(w.outcome) + "</td><td>" + esc(w.reason || "") + "</td></tr>"; });
+    var slack = S.slack.map(function (m) { return '<div class="slackmsg"><span class="sq">' + (m.channel[0] === "#" ? "#" : "@") + "</span><div><b>" + esc(m.channel) + "</b><div>" + esc(m.text) + "</div></div></div>"; });
+    var lim = Object.keys(S.limits).map(function (k) { return "<tr><td><code>" + esc(k) + "</code></td><td>" + esc(S.settings[k]) + "</td><td>" + S.limits[k][0] + " to " + S.limits[k][1] + "</td></tr>"; });
+    return '<h2 style="margin:26px 0 10px">Alerts, webhooks, keys and exports</h2><div class="cols2"><div>' +
+      '<div class="card" style="padding:6px 10px"><h2 style="margin:8px">Alerts sent</h2><p class="sub" style="margin:0 8px 8px;font-size:12.5px">Slack, through an adapter: the manager when a change waits for him, #deal-desk once per new deal risk, each rep’s Monday digest. A retried job never posts twice.</p>' + slack.join("") + "</div>" +
+      '<div class="card" style="padding:6px 10px;margin-top:16px"><h2 style="margin:8px">Outgoing webhooks</h2>' + t(["URL", "Events", "Secret"], subs) + '<p class="sub" style="margin:8px;font-size:12.5px">Each delivery is signed: <code>X-Debrief-Signature</code> is HMAC-SHA256 of <code>timestamp.body</code>. The endpoint was down once; that delivery retried.</p>' + t(["Event", "Id", "Signature"], del) + "</div></div><div>" +
+      '<div class="card" style="padding:6px 10px"><h2 style="margin:8px">Incoming webhooks</h2><p class="sub" style="margin:0 8px 8px;font-size:12.5px">Each recorder event is handled once by its id. Zoom requests older than the window are refused, so a captured request can’t be replayed.</p>' + t(["When", "From", "Outcome", "Why"], hooks) + "</div>" +
+      '<div class="card" style="padding:6px 10px;margin-top:16px"><h2 style="margin:8px">API keys</h2><p class="sub" style="margin:0 8px 8px;font-size:12.5px">Shown once, stored as a hash, revocable; a key acts as one person, so the same role checks apply. Every caller has a rate limit. Schema version ' + S.schema_version + ".</p>" + t(["Key", "Acts as", "Label", "State"], keys) + "</div>" +
+      '<div class="card" style="padding:6px 10px;margin-top:16px"><h2 style="margin:8px">Settings with limits</h2>' + t(["Setting", "Now", "Allowed"], lim) + "</div>" +
+      '<div class="card" style="margin-top:16px"><h2>Exports</h2><p class="sub" style="font-size:12.5px">CSV for the sales manager and RevOps; each export is in the audit log.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+      ["calls", "risks", "audit"].map(function (k) { return '<button class="btn sm" data-csv="' + k + '">' + k + ".csv</button>"; }).join("") + "</div></div></div></div>";
+  }
+
+  function csvOf(D, what) {
+    var S = D.svc, rows;
+    if (what === "calls") rows = S.calls.map(function (c) { return { call: c.id, title: c.title, deal: c.deal, source: c.source, at: c.at, gate: c.gate || "" }; });
+    else if (what === "risks") rows = S.risks.map(function (r) { return { deal: r.deal, company: r.company, score: r.score, level: r.level, signals: r.signals.map(function (s) { return s.text; }).join("; ") }; });
+    else rows = S.audit.map(function (a) { return { seq: a.seq, actor: a.actor, role: a.role, action: a.action, target: a.target }; });
+    var q = function (v) { v = String(v == null ? "" : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    return [Object.keys(rows[0]).join(",")].concat(rows.map(function (r) { return Object.keys(r).map(function (k) { return q(r[k]); }).join(","); })).join("\n") + "\n";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-csv]");
+    if (!b) return;
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csvOf(window.DEBRIEF, b.dataset.csv)], { type: "text/csv" }));
+    a.download = b.dataset.csv + ".csv";
+    a.click();
+  });
 
   window.DebriefOps = { sources: sources, crm: crm, admin: admin };
 })();

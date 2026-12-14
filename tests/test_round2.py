@@ -244,3 +244,15 @@ def test_worker_tick_is_idempotent(tmp_path):
         svc.jobs.run_due()
     kinds = [j["kind"] for j in svc.jobs.list(limit=100)]
     assert kinds.count("risk.watch") == 1 and kinds.count("digest.weekly") == 1
+
+
+def test_live_demo_page_carries_the_new_parts(tmp_path):
+    from debrief import sitebuild
+    out = tmp_path / "index.html"
+    sitebuild.build(out)
+    html = out.read_text()
+    for marker in ('href="#deals"', 'href="#ask"', 'id="coach"', "R.assess", "R.search", "whatIf(", "data-csv"):
+        assert marker in html, marker
+    p = sitebuild.payload()
+    assert p["risk"][0]["level"] == "high" and all(s["next"] for r in p["risk"] for s in r["signals"])
+    assert p["svc"]["slack"] and p["svc"]["subscriptions"] and p["svc"]["keys"]

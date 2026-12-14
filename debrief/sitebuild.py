@@ -74,4 +74,7 @@ def build(out=ROOT / "site" / "index.html"):
     assert not re.search(r"<script[^>]+src=|<link[^>]+href=\"http", html), "the demo page must be self-contained"
     Path(out).parent.mkdir(exist_ok=True)
     Path(out).write_text(html)
-    return str(Path(out).relative_to(ROOT))
+    try:
+        return str(Path(out).resolve().relative_to(ROOT))
+    except ValueError:
+        return str(out)
