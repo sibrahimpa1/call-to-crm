@@ -9,21 +9,31 @@ roles and a hash-chained audit log.
   held until the rep confirms consent, and speakers who match no one are flagged.
 - Reps review their own deals; the sales manager approves the big changes; the sync is a job that
   writes with idempotency keys and reads the deal back.
+- Review state (every proposal, edit and decision) is saved in the store after each change and loaded
+  back on start, so a restart loses nothing; changes take If-Match against the call's version.
+- A daily risk watch reads every call on a deal and the CRM and alerts the deal owner and the manager
+  once per new risk; a Monday digest tells each rep what is waiting.
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
+import time
+from datetime import datetime, timezone
 
-from . import crms
+from . import crms, risk
+from . import search as SEARCH
 from . import sources as SRC
-from .data import CALLS, DEALS, TEAM
+from .data import CALLS, DEALS, RULES, TEAM
 from .desk import RECORDED, Desk, DeskError
+from .platform.access import ApiKeys, RateLimit, WebhookLog, event_id, sign
 from .platform.adapters import Mock
 from .platform.audit import Audit
 from .platform.auth import Forbidden, Roles
 from .platform.jobs import Jobs, Permanent
-from .platform.store import Store
+from .platform.store import Conflict, Store
 
 log = logging.getLogger("debrief")
 
@@ -34,17 +44,27 @@ PERMISSIONS = {
     "call.consent": ["Rep", "Sales manager"],
     "errors.manage": ["RevOps admin"],
     "settings.edit": ["RevOps admin"],
+    "keys.manage": ["RevOps admin"],
+    "webhooks.manage": ["RevOps admin"],
+    "risk.run": ["Sales manager", "RevOps admin"],
+    "export": ["Sales manager", "RevOps admin"],
     "read": ["Rep", "Sales manager", "RevOps admin", "Viewer"],
 }
 USERS = {"maya": {"name": "Maya Chen", "role": "Rep"}, "priya": {"name": "Priya Nair", "role": "Rep"},
          "tom": {"name": "Tom Reyes", "role": "Sales manager"}, "lin": {"name": "Lin Park", "role": "RevOps admin"},
          "sara": {"name": "Sara Ali", "role": "Viewer"}}
 DEFAULT_SETTINGS = {"crm": "hubspot", "skip_internal": True, "require_recording_notice": True, "max_attempts": 4,
-                    "zoom_secret": "demo-zoom-secret", "fireflies_secret": "demo-fireflies-secret"}
+                    "zoom_secret": "demo-zoom-secret", "fireflies_secret": "demo-fireflies-secret",
+                    "manager_amount_change_pct": RULES["manager_amount_change_pct"], "webhook_tolerance_seconds": 300,
+                    "rate_per_minute": 120, "risk_alert_level": "medium", "alert_channel": "#deal-desk"}
 SECRETS = ("zoom_secret", "fireflies_secret")
+LIMITS = {"max_attempts": (1, 8), "manager_amount_change_pct": (5, 100), "webhook_tolerance_seconds": (30, 3600), "rate_per_minute": (10, 10000)}
+CHOICES = {"risk_alert_level": ("medium", "high"), "skip_internal": (True, False), "require_recording_notice": (True, False)}
+EVENTS = ("call.ready", "item.awaiting_manager", "sync.done", "deal.at_risk")
 ENV = {"Zoom": ["ZOOM_ACCOUNT_ID", "ZOOM_CLIENT_ID", "ZOOM_CLIENT_SECRET", "ZOOM_WEBHOOK_SECRET"], "Google Meet": ["GOOGLE_SERVICE_ACCOUNT_JSON"],
        "Gong": ["GONG_ACCESS_KEY", "GONG_ACCESS_KEY_SECRET"], "Fireflies": ["FIREFLIES_API_KEY", "FIREFLIES_WEBHOOK_SECRET"],
-       "crm": ["HUBSPOT_TOKEN or PIPEDRIVE_API_TOKEN or SALESFORCE_* (OAuth)"], "claude": ["ANTHROPIC_API_KEY"], "gmail": ["GMAIL_CLIENT_ID", "GMAIL_REFRESH_TOKEN"]}
+       "crm": ["HUBSPOT_TOKEN or PIPEDRIVE_API_TOKEN or SALESFORCE_* (OAuth)"], "claude": ["ANTHROPIC_API_KEY"], "gmail": ["GMAIL_CLIENT_ID", "GMAIL_REFRESH_TOKEN"],
+       "slack": ["SLACK_BOT_TOKEN"], "webhooks": ["(per subscription)"]}
 
 # Calls that only the service sees: an internal meeting, a call with no recording notice and a stranger
 # on the line, and a recording deleted before its transcript could be fetched.
@@ -69,19 +89,83 @@ def _calls():
     return {c["id"]: dict(c, notice_shown=NOTICE.get(c["id"], c.get("notice_shown"))) for c in CALLS + EXTRA}
 
 
+class Outbound(Mock):
+    """Outgoing webhooks to the team's own URLs. Mock: records each delivery; a URL can be told to fail."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.failing = {}
+
+    def call(self, op, **kw):
+        url = kw.get("url", "")
+        if self.failing.get(url):
+            self.failing[url] -= 1
+            super().call(op, **kw)
+            raise ConnectionError(f"{url} answered 503")
+        return super().call(op, **kw)
+
+
+class Idem(Mock):
+    """Slack: one message per idempotency key, however often the job runs."""
+
+    def __init__(self, name, prefix):
+        super().__init__(name)
+        self.prefix, self.refs, self.sent = prefix, {}, []
+
+    def call(self, op, **kw):
+        super().call(op, **kw)
+        k = kw["key"]
+        if k not in self.refs:
+            self.refs[k] = f"{self.prefix}-{100 + len(self.refs) + 1}"
+            self.sent.append({"ref": self.refs[k], "channel": kw.get("channel"), "text": kw.get("text")})
+        return {"ref": self.refs[k]}
+
+
+def _clean(row):
+    return {k: v for k, v in row.items() if not k.startswith("_")}
+
+
 class Service:
-    def __init__(self, store=None):
+    def __init__(self, store=None, token=None, allow_user_header=True):
         self.s = store or Store()
         self.audit = Audit(self.s)
         self.jobs = Jobs(self.s, self.audit, base_delay=120)
         self.roles = Roles(USERS, PERMISSIONS)
-        self.desk = Desk(fail_first_patch=True, load_all=False)
         self.all = _calls()
         self.adapters = {"Zoom": Mock("Zoom"), "Google Meet": Mock("Google Meet"), "Gong": Mock("Gong"), "Fireflies": Mock("Fireflies"),
-                         "crm": Mock("CRM (HubSpot)"), "claude": Mock("Claude (recorded outputs)"), "gmail": Mock("Gmail (drafts only)")}
+                         "crm": Mock("CRM (HubSpot)"), "claude": Mock("Claude (recorded outputs)"), "gmail": Mock("Gmail (drafts only)"),
+                         "slack": Idem("Slack", "MSG"), "webhooks": Outbound("Outgoing webhooks")}
         for k, v in DEFAULT_SETTINGS.items():
             if self.s.setting(k) is None:
                 self.s.set_setting(k, v)
+        self.desk = Desk(fail_first_patch=True, load_all=False, cfg=dict(RULES, manager_amount_change_pct=self.s.setting("manager_amount_change_pct")))
+        self.keys = ApiKeys(self.s, self.roles, token=token)
+        self.hooks = WebhookLog(self.s)
+        self.limits = RateLimit(self.s.clock, per_minute=self.s.setting("rate_per_minute"))
+        self.allow_user_header = allow_user_header
+        self._restore()
+
+        @self.jobs.handler("slack.alert")
+        def slack(p, job):
+            return {"ts": self.adapters["slack"].call("chat.postMessage", key=p["key"], channel=p["channel"], text=p["text"])["ref"]}
+
+        @self.jobs.handler("webhook.deliver")
+        def deliver(p, job):
+            sub = self.s.x("SELECT * FROM subscriptions WHERE id=?", (p["sub"],)).fetchone()
+            if sub is None or sub["disabled_at"]:
+                raise Permanent("subscription removed")
+            body = json.dumps({"id": p["id"], "event": p["event"], "data": p["data"]}, sort_keys=True).encode()
+            ts = str(int(self.s.clock()))
+            return self.adapters["webhooks"].call("post", url=sub["url"], body=body.decode(), headers={
+                "X-Debrief-Event": p["event"], "X-Debrief-Timestamp": ts, "X-Debrief-Signature": sign(sub["secret"], ts, body)})
+
+        @self.jobs.handler("risk.watch")
+        def watch(p, job):
+            return self._risk_watch(p["day"])
+
+        @self.jobs.handler("digest.weekly")
+        def digest(p, job):
+            return self._digest(p["week"])
 
         @self.jobs.handler("recording.ingest")
         def ingest(p, job):
@@ -105,18 +189,66 @@ class Service:
     def _settings(self):
         return {k: self.s.setting(k) for k in DEFAULT_SETTINGS}
 
+    # ---------- persistence ----------
+    def _restore(self):
+        """Load every review saved before a restart, and the mock systems' state (the real ones keep their own)."""
+        for row in self.s.list("reviews", limit=100000):
+            self.desk.calls[row["call"]["id"]] = _clean(row)
+        m = self.s.get("mocks", "state")
+        if m:
+            crm, self.desk.tasks.tasks, self.desk.mail.drafts = self.desk.crm, m["tasks"], m["drafts"]
+            crm.deals, crm.notes, crm.seen, crm.fail_next = m["deals"], m["notes"], m["seen"], m["fail_next"]
+            self.desk.tasks.seen = {k: v for k, v in m["task_seen"].items()}
+            self.desk.mail.seen = {k: v for k, v in m["mail_seen"].items()}
+            self.desk.log = m["log"]
+
+    def _save(self, call_id):
+        e = self.desk.calls[call_id]
+        self.s.put("reviews", call_id, e, status=e["status"])
+        crm = self.desk.crm
+        self.s.put("mocks", "state", {"deals": crm.deals, "notes": crm.notes, "seen": crm.seen, "fail_next": crm.fail_next,
+                                      "tasks": self.desk.tasks.tasks, "task_seen": self.desk.tasks.seen, "drafts": self.desk.mail.drafts,
+                                      "mail_seen": self.desk.mail.seen, "log": self.desk.log})
+
+    def version(self, call_id):
+        row = self.s.get("reviews", call_id)
+        if row is None:
+            raise KeyError(call_id)
+        return row["_version"]
+
+    def _expect(self, call_id, expect):
+        if expect is not None and self.version(call_id) != int(expect):
+            raise Conflict(f"{call_id} changed since you loaded it (version {self.version(call_id)}, you had {expect}): reload and try again")
+
+    def today(self):
+        return datetime.fromtimestamp(self.s.clock(), timezone.utc).strftime("%Y-%m-%d")
+
     # ---------- arriving calls ----------
     def webhook(self, source, headers, body: bytes):
+        h = {k.lower(): v for k, v in headers.items()}
+        if source == "Zoom":
+            try:
+                age = abs(self.s.clock() - int(h.get("x-zm-request-timestamp", "0")))
+            except ValueError:
+                age = float("inf")
+            if age > int(self.s.setting("webhook_tolerance_seconds")):
+                self.hooks.log(source, None, "rejected", "timestamp outside the window")
+                self.audit.record(source, "webhook.rejected", f"source:{source}", {"why": "stale timestamp"}, role="Service")
+                raise PermissionError("stale timestamp")
         if source == "Zoom" and json.loads(body).get("event") == "endpoint.url_validation":
             if not SRC.verify(source, self.s.setting("zoom_secret"), headers, body):
                 raise PermissionError("bad signature")
             return SRC.zoom_url_validation(self.s.setting("zoom_secret"), json.loads(body)["payload"]["plainToken"])
         secret = self.s.setting({"Zoom": "zoom_secret", "Fireflies": "fireflies_secret"}.get(source, "zoom_secret"))
         if not SRC.verify(source, secret, headers, body):
+            self.hooks.log(source, None, "rejected", "bad signature")
             self.audit.record(source, "webhook.rejected", f"source:{source}", {"why": "bad signature"}, role="Service")
             raise PermissionError("bad signature")
         d = json.loads(body)
         call_id = d.get("payload", {}).get("object", {}).get("uuid") or d.get("meetingId") or d.get("call")
+        if not self.hooks.once(source, event_id(source, headers, body)):
+            self.audit.record(source, "recording.duplicate", f"call:{call_id}", {"via": "webhook", "handled": "once"}, role="Service")
+            return {"duplicate": True, "call": call_id}
         return self._queue(source, call_id, "webhook")
 
     def poll(self, source, call_id):
@@ -152,6 +284,7 @@ class Service:
             self.s.put("calls", call_id, rec | {"gate": "consent confirmed; extraction runs with the live model"}, status="ingested")
             return {"status": "ingested"}
         self.desk.load(dict(c, lines=lines, speakers=speakers or c["speakers"]))
+        self._save(call_id)
         status = "no transcript" if why else "in review"
         self.s.put("calls", call_id, rec, status=status)
         self.audit.record("system", "call.ingested", f"call:{call_id}", {"source": source, "lines": len(lines),
@@ -167,32 +300,70 @@ class Service:
         return self.jobs.enqueue("recording.ingest", {"source": row["source"], "call": call_id, "consented": True}, key=f"ingest:{row['source']}:{call_id}:consent")
 
     # ---------- review ----------
-    def decide(self, who, item_id, accept=True):
+    def _owner_check(self, who, entry, perm, target):
+        self._need(who, perm, target)
+        deal = entry["call"]["deal"]
+        if DEALS[deal]["owner"] != who and self._role(who) != "Sales manager":
+            self._deny(who, perm, target, f"{deal} is {TEAM[DEALS[deal]['owner']]['name']}'s deal")
+
+    def decide(self, who, item_id, accept=True, expect=None):
         entry, it = self.desk.item(item_id)
         cid = entry["call"]["id"]
-        self._need(who, "call.review", f"item:{item_id}")
-        if DEALS[entry["call"]["deal"]]["owner"] != who and self._role(who) != "Sales manager":
-            self._deny(who, "call.review", f"item:{item_id}", f"{entry['call']['deal']} is {TEAM[DEALS[entry['call']['deal']]['owner']]['name']}'s deal")
+        self._owner_check(who, entry, "call.review", f"item:{item_id}")
+        self._expect(cid, expect)
         was = it["state"]
         self.desk.decide(item_id, who, accept)
         self.audit.record(who, "item." + ("approved" if was == "awaiting_manager" and it["state"] == "accepted" else it["state"]), f"item:{item_id}",
                           {"call": cid, "kind": it["kind"], "field": it.get("field"), "to": it.get("to")}, role=self._role(who))
+        if it["state"] == "awaiting_manager":
+            self._awaiting(entry, it, who)
         self._refresh(cid)
         return it
 
-    def accept_clean(self, who, call_id):
+    def _awaiting(self, entry, it, who):
+        c = entry["call"]
+        mgr = next(u for u, x in USERS.items() if x["role"] == "Sales manager")
+        line = entry["lines"][it["line"]] if it.get("line") is not None else None
+        fmt = (lambda v: f"${v:,}") if it["field"] == "amount" else str  # noqa: E731
+        text = (f"{USERS[who]['name']} asks you to approve {it['field'].replace('_', ' ')} {fmt(it['from'])} → {fmt(it['to'])} on {DEALS[c['deal']]['company']}"
+                f" ({c['title']})." + (f" The call: “{line['text']}”" if line else ""))
+        self.jobs.enqueue("slack.alert", {"key": f"approve:{it['id']}:r{entry['rev']}", "channel": f"@{mgr}", "text": text}, key=f"slack:approve:{it['id']}:r{entry['rev']}")
+        self.emit("item.awaiting_manager", {"item": it["id"], "call": c["id"], "deal": c["deal"], "field": it["field"], "from": it["from"], "to": it["to"],
+                                            "requested_by": who}, key=f"{it['id']}:r{entry['rev']}")
+
+    def accept_clean(self, who, call_id, expect=None):
+        entry = self.desk.calls[call_id]
+        self._owner_check(who, entry, "call.review", f"call:{call_id}")
+        self._expect(call_id, expect)
         n = 0
-        for it in list(self.desk.calls[call_id]["items"]):
+        for it in list(entry["items"]):
             if it["state"] == "proposed" and not it["problems"]:
                 self.decide(who, it["id"], True)
                 n += 1
         return n
 
-    def resolve_conflict(self, who, item_id, keep):
+    def resolve_conflict(self, who, item_id, keep, expect=None):
         entry, _ = self.desk.item(item_id)
-        self._need(who, "call.review", f"item:{item_id}")
+        self._owner_check(who, entry, "call.review", f"item:{item_id}")
+        self._expect(entry["call"]["id"], expect)
+        if keep not in ("call", "crm"):
+            raise ValueError("keep is 'call' or 'crm'")
         it = self.desk.resolve_conflict(item_id, who, keep)
         self.audit.record(who, "item.conflict_resolved", f"item:{item_id}", {"kept": keep}, role=self._role(who))
+        self._refresh(entry["call"]["id"])
+        return it
+
+    def edit(self, who, item_id, changes, expect=None):
+        """Fix a proposal by hand; every check runs again on the new value before it can be accepted."""
+        entry, _ = self.desk.item(item_id)
+        self._owner_check(who, entry, "call.review", f"item:{item_id}")
+        self._expect(entry["call"]["id"], expect)
+        try:
+            it = self.desk.edit(item_id, who, **changes)
+        except DeskError as e:
+            raise ValueError(str(e))
+        self.audit.record(who, "item.edited", f"item:{item_id}", {"fields": sorted(changes), "problems": [p["level"] for p in it["problems"]]}, role=self._role(who))
+        self._refresh(entry["call"]["id"])
         return it
 
     def request_sync(self, who, call_id):
@@ -201,6 +372,8 @@ class Service:
         if e["status"] != "ready":
             raise ValueError({"review": "decide every proposal first", "manager": "waiting for the manager", "synced": "already synced",
                               "failed": "no transcript to sync"}[e["status"]])
+        if DEALS[e["call"]["deal"]]["owner"] != who and self._role(who) != "Sales manager":
+            self._deny(who, "call.sync", f"call:{call_id}", "only the deal owner or the sales manager syncs")
         job = self.jobs.enqueue("crm.sync", {"call": call_id, "user": who}, key=f"sync:{call_id}:r{e['rev']}")
         self.audit.record(who, "sync.requested", f"call:{call_id}", {"crm": self.s.setting("crm")}, role=self._role(who))
         return job
@@ -217,10 +390,17 @@ class Service:
         reqs = crms.requests(crm, e["call"]["deal"], fields, RECORDED.get(call_id, {}).get("summary", ""), tasks, f"{call_id}-r{e['rev']}")
         self.s.put("syncs", call_id, {"call": call_id, "crm": crm, "by": user, "steps": done["steps"], "requests": reqs}, status="done")
         self._refresh(call_id)
+        self.emit("sync.done", {"call": call_id, "deal": e["call"]["deal"], "crm": crm, "fields": fields, "tasks": len(tasks)}, key=f"{call_id}:r{e['rev']}")
         self.audit.record(user, "sync.done", f"call:{call_id}", {"crm": crm, "fields": sorted(fields), "tasks": len(tasks)}, role=self._role(user))
         return {"steps": len(done["steps"])}
 
     def _refresh(self, call_id):
+        was = (self.s.get("reviews", call_id) or {}).get("status")
+        self._save(call_id)
+        e = self.desk.calls[call_id]
+        if e["status"] == "ready" and was != "ready":
+            self.emit("call.ready", {"call": call_id, "deal": e["call"]["deal"], "accepted": sum(i["state"] == "accepted" for i in e["items"])},
+                      key=f"{call_id}:r{e['rev']}")
         row = self.s.get("calls", call_id)
         if row:
             st = {"review": "in review", "manager": "waiting for the manager", "ready": "ready to sync", "synced": "synced", "failed": "no transcript"}
@@ -237,11 +417,222 @@ class Service:
         if key not in DEFAULT_SETTINGS:
             raise KeyError(key)
         if key == "crm" and value not in crms.CRMS:
-            raise ValueError(value)
+            raise ValueError(f"crm is one of {sorted(crms.CRMS)}")
+        if key in LIMITS:
+            lo, hi = LIMITS[key]
+            if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
+                raise ValueError(f"{key} must be a whole number from {lo} to {hi}")
+        if key in CHOICES and value not in CHOICES[key]:
+            raise ValueError(f"{key} is one of {list(CHOICES[key])}")
         old = self.s.setting(key)
         self.s.set_setting(key, value)
         hide = key in SECRETS
-        self.audit.record(who, "settings.changed", key, {"old": "(hidden)" if hide else old, "new": "(hidden)" if hide else value}, role=self._role(who))
+        detail = {"old": "(hidden)" if hide else old, "new": "(hidden)" if hide else value}
+        if key == "manager_amount_change_pct":
+            detail["rechecked"] = self._apply_threshold(value)
+        if key == "rate_per_minute":
+            self.limits = RateLimit(self.s.clock, per_minute=value)
+        self.audit.record(who, "settings.changed", key, detail, role=self._role(who))
+        return detail
+
+    def _open_amounts(self):
+        for cid, e in self.desk.calls.items():
+            if e["status"] in ("synced", "failed"):
+                continue
+            for it in e["items"]:
+                if it["kind"] == "crm" and it["field"] == "amount" and it["state"] in ("proposed", "awaiting_manager"):
+                    yield cid, e, it
+
+    def threshold_preview(self, pct):
+        """What-if: which open amount changes would need the manager at another threshold, before anyone changes it."""
+        lo, hi = LIMITS["manager_amount_change_pct"]
+        if not lo <= int(pct) <= hi:
+            raise ValueError(f"threshold must be {lo} to {hi}")
+        out = []
+        for cid, e, it in self._open_amounts():
+            deal = self.desk.crm.get(e["call"]["deal"])
+            if not deal.get("amount") or it["to"] is None:
+                continue
+            change = round(100 * (it["to"] - deal["amount"]) / deal["amount"])
+            out.append({"item": it["id"], "call": cid, "company": deal["company"], "from": deal["amount"], "to": it["to"], "change_pct": change,
+                        "now": it["needs"] == "manager", "would": abs(change) >= int(pct)})
+        return {"pct": int(pct), "current": self.desk.rules["manager_amount_change_pct"], "items": out,
+                "newly_manager": [x["item"] for x in out if x["would"] and not x["now"]], "no_longer_manager": [x["item"] for x in out if x["now"] and not x["would"]]}
+
+    def _apply_threshold(self, pct):
+        self.desk.rules["manager_amount_change_pct"] = pct
+        changed = []
+        for cid, e, it in list(self._open_amounts()):
+            before = it["needs"]
+            self.desk.recheck(e, it)
+            if it["needs"] != before:
+                changed.append(it["id"])
+                if it["state"] == "awaiting_manager" and it["needs"] != "manager":
+                    it["state"] = "accepted"
+            self.desk._status(e)
+            self._refresh(cid)
+        return changed
+
+    # ---------- finding things ----------
+    def list_calls(self, who, status=None, deal=None, q=None, limit=25, offset=0):
+        self._need(who, "read", "calls")
+        ql = (q or "").lower()
+
+        def where(r):
+            company = DEALS[r["deal"]]["company"].lower()
+            return (not deal or r["deal"] == deal) and (not ql or ql in r["title"].lower() or ql in company)
+        p = self.s.page("calls", status=status, where=where, limit=max(1, min(int(limit), 100)), offset=max(0, int(offset)))
+        p["items"] = [dict(_clean(r), status=r["_status"]) for r in p["items"]]
+        return p
+
+    def call_detail(self, who, call_id):
+        self._need(who, "read", f"call:{call_id}")
+        row = self.s.get("calls", call_id)
+        if row is None:
+            raise KeyError(call_id)
+        e = self.desk.calls.get(call_id)
+        return {"call": dict(_clean(row), status=row["_status"]), "review": e and {k: e[k] for k in ("status", "items", "rev", "synced", "redacted")},
+                "lines": e and e.get("lines"), "stats": e and e.get("stats"), "version": e and self.version(call_id)}
+
+    def search(self, who, q, speaker=None, deal=None, limit=30):
+        self._need(who, "read", "search")
+        if speaker not in (None, "customer", "team"):
+            raise ValueError("speaker is customer or team")
+        return SEARCH.search(list(self.desk.calls.values()), q, who=speaker, deal=deal, limit=limit)
+
+    # ---------- deal risk ----------
+    def assess(self, day=None):
+        day = day or self.today()
+        by = {}
+        for e in self.desk.calls.values():
+            by.setdefault(e["call"]["deal"], []).append(e)
+        return [risk.assess(d, self.desk.crm.get(d), es, day) for d, es in sorted(by.items())]
+
+    def risks(self, who):
+        self._need(who, "read", "risks")
+        return sorted([_clean(r) | {"level": r["_status"]} for r in self.s.list("risks")], key=lambda r: -r["score"])
+
+    def run_risk_watch(self, who, day=None):
+        self._need(who, "risk.run", "risk")
+        day = day or self.today()
+        return self.jobs.enqueue("risk.watch", {"day": day}, key=f"risk:{day}:manual:{who}")
+
+    def _risk_watch(self, day):
+        floor = {"medium": 25, "high": 45}[self.s.setting("risk_alert_level")]
+        alerts = 0
+        for r in self.assess(day):
+            prev = self.s.get("risks", r["deal"]) or {}
+            told = set(prev.get("alerted", []))
+            new = [s for s in r["signals"] if s["kind"] not in told]
+            if r["score"] >= floor and new:
+                owner = r["owner"]
+                top = "; ".join(s["text"].rstrip(".") for s in new[:3]) + "."
+                key = f"risk:{r['deal']}:{','.join(sorted(s['kind'] for s in new))}"
+                text = f"{r['company']} is at {r['level']} risk ({r['score']}): {top}"
+                self.jobs.enqueue("slack.alert", {"key": key, "channel": self.s.setting("alert_channel"), "text": text + f" Owner: {USERS[owner]['name']}."},
+                                  key=f"slack:{key}")
+                self.emit("deal.at_risk", {"deal": r["deal"], "score": r["score"], "level": r["level"], "new": [s["kind"] for s in new]}, key=key)
+                told |= {s["kind"] for s in new}
+                alerts += 1
+            self.s.put("risks", r["deal"], dict(r, alerted=sorted(told), trend=(prev.get("score") is not None) and r["score"] - prev["score"] or 0),
+                       status=r["level"])
+        self.audit.record("system", "risk.watched", f"day:{day}", {"alerts": alerts}, role="system")
+        return {"deals": len(self.assess(day)), "alerts": alerts}
+
+    def _digest(self, week):
+        sent = 0
+        risks = {r["deal"]: r for r in self.s.list("risks")}
+        for u, x in USERS.items():
+            if x["role"] != "Rep":
+                continue
+            mine = [e for e in self.desk.calls.values() if DEALS[e["call"]["deal"]]["owner"] == u]
+            if not mine:
+                continue
+            review = [e["call"]["title"] for e in mine if e["status"] == "review"]
+            waiting = sum(i["state"] == "awaiting_manager" for e in mine for i in e["items"])
+            ready = [e["call"]["title"] for e in mine if e["status"] == "ready"]
+            hot = [f"{r['company']} ({r['score']})" for r in risks.values() if r["owner"] == u and r["level"] == "high"]
+            text = (f"Your week, {x['name'].split()[0]}: {len(review)} call{'s' if len(review) != 1 else ''} to review"
+                    + (f" ({', '.join(review)})" if review else "") + f", {len(ready)} ready to sync, {waiting} change{'s' if waiting != 1 else ''} waiting for the manager"
+                    + (f". Deals at high risk: {', '.join(hot)}." if hot else "."))
+            self.jobs.enqueue("slack.alert", {"key": f"digest:{week}:{u}", "channel": f"@{u}", "text": text}, key=f"slack:digest:{week}:{u}")
+            sent += 1
+        return {"digests": sent}
+
+    def schedule(self):
+        """The worker's tick: the risk watch once a day, the digest on Mondays (each idempotent per day or week)."""
+        now = datetime.fromtimestamp(self.s.clock(), timezone.utc)
+        day = now.strftime("%Y-%m-%d")
+        self.jobs.enqueue("risk.watch", {"day": day}, key=f"risk:{day}")
+        if now.weekday() == 0:
+            week = now.strftime("%G-W%V")
+            self.jobs.enqueue("digest.weekly", {"week": week}, key=f"digest:{week}", delay=60)
+
+    # ---------- outgoing webhooks, keys, exports ----------
+    def subscribe(self, who, url, events):
+        self._need(who, "webhooks.manage", "webhooks")
+        if not url.startswith("https://"):
+            raise ValueError("webhook URLs must use https")
+        bad = [e for e in events if e not in EVENTS]
+        if bad or not events:
+            raise ValueError(f"unknown events {bad}; choose from {list(EVENTS)}")
+        secret = "whsec_" + self.keys.token(18)
+        cur = self.s.x("INSERT INTO subscriptions (url, events, secret, created_by, created_at) VALUES (?,?,?,?,?)",
+                       (url, json.dumps(sorted(events)), secret, who, self.s.clock()))
+        self.audit.record(who, "webhook.subscribed", f"subscription:{cur.lastrowid}", {"url": url, "events": sorted(events)}, role=self._role(who))
+        return {"id": cur.lastrowid, "url": url, "events": sorted(events), "secret": secret}
+
+    def unsubscribe(self, who, sub_id):
+        self._need(who, "webhooks.manage", "webhooks")
+        if self.s.x("UPDATE subscriptions SET disabled_at=? WHERE id=? AND disabled_at IS NULL", (self.s.clock(), sub_id)).rowcount != 1:
+            raise KeyError(sub_id)
+        self.audit.record(who, "webhook.unsubscribed", f"subscription:{sub_id}", {}, role=self._role(who))
+
+    def subscriptions(self):
+        return [dict(r, events=json.loads(r["events"]), secret=r["secret"][:9] + "…") for r in self.s.x("SELECT * FROM subscriptions ORDER BY id")]
+
+    def emit(self, event, data, key):
+        for sub in self.s.x("SELECT id, events FROM subscriptions WHERE disabled_at IS NULL").fetchall():
+            if event in json.loads(sub["events"]):
+                eid = f"{event}:{key}"
+                self.jobs.enqueue("webhook.deliver", {"sub": sub["id"], "event": event, "id": eid, "data": data},
+                                  key=f"wh:{sub['id']}:{eid}", max_attempts=5)
+
+    def create_key(self, who, user, label):
+        self._need(who, "keys.manage", "keys")
+        k = self.keys.create(user, label, who)
+        self.audit.record(who, "key.created", f"key:{k['id']}", {"user": user, "label": label}, role=self._role(who))
+        return k
+
+    def revoke_key(self, who, key_id):
+        self._need(who, "keys.manage", "keys")
+        if not self.keys.revoke(key_id):
+            raise KeyError(key_id)
+        self.audit.record(who, "key.revoked", f"key:{key_id}", {}, role=self._role(who))
+
+    def export_csv(self, who, what):
+        self._need(who, "export", f"export:{what}")
+        if what == "calls":
+            rows = [{"call": r["id"], "title": r["title"], "deal": r["deal"], "company": DEALS[r["deal"]]["company"], "source": r["source"], "at": r["at"],
+                     "status": r["_status"], "unknown_speakers": "; ".join(r.get("unknown") or []), "gate": r.get("gate") or ""} for r in self.s.list("calls", limit=100000)]
+        elif what == "proposals":
+            rows = [{"item": i["id"], "call": cid, "kind": i["kind"], "field": i.get("field") or "", "to": "" if i["kind"] == "email" else i.get("to") if i["kind"] == "crm" else i.get("text", ""),
+                     "state": i["state"], "decided_by": i.get("decided_by") or "", "needs": i["needs"],
+                     "problems": "; ".join(p["text"] for p in i["problems"])} for cid, e in sorted(self.desk.calls.items()) for i in e["items"]]
+        elif what == "risks":
+            rows = [{"deal": r["deal"], "company": r["company"], "owner": r["owner"], "stage": r["stage"], "amount": r.get("amount") or "", "score": r["score"],
+                     "level": r["level"], "signals": "; ".join(s["text"] for s in r["signals"])} for r in self.risks(who)]
+        elif what == "audit":
+            rows = [{k: e[k] for k in ("seq", "actor", "role", "action", "target")} for e in self.audit.entries(limit=100000)]
+        else:
+            raise KeyError(what)
+        self.audit.record(who, "export", f"export:{what}", {"rows": len(rows)}, role=self._role(who))
+        buf = io.StringIO()
+        if rows:
+            w = csv.DictWriter(buf, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        return buf.getvalue()
 
     def integrations(self):
         return [dict(a.status(), key=k, needs=ENV[k]) for k, a in self.adapters.items()]
@@ -251,7 +642,11 @@ class Service:
         return {"calls": [clean(r) for r in self.s.list("calls")], "syncs": [clean(r) for r in self.s.list("syncs")],
                 "jobs": self.jobs.list(limit=300), "job_counts": self.jobs.counts(), "audit": self.audit.entries(limit=300),
                 "audit_ok": self.audit.verify(), "integrations": self.integrations(), "roles": self.roles.matrix(), "users": self.roles.users,
-                "settings": {k: "(set)" if k in SECRETS else self.s.setting(k) for k in DEFAULT_SETTINGS}}
+                "settings": {k: "(set)" if k in SECRETS else self.s.setting(k) for k in DEFAULT_SETTINGS},
+                "limits": {k: list(v) for k, v in LIMITS.items()}, "event_types": list(EVENTS), "schema_version": self.s.schema_version(),
+                "keys": self.keys.list(), "subscriptions": self.subscriptions(), "webhook_log": self.hooks.recent(40),
+                "risks": sorted([_clean(r) | {"level": r["_status"]} for r in self.s.list("risks")], key=lambda r: -r["score"]),
+                "slack": list(self.adapters["slack"].sent), "deliveries": self.adapters["webhooks"].calls}
 
 
 def zoom_body(call_id):
@@ -270,8 +665,14 @@ def demo_run(path=":memory:"):
     from a CRM outage and read the deal back."""
     from .platform import logs
     logs.setup()
+    import random
+
     clock = [1795161600.0]  # 2026-11-20 08:00 UTC
-    svc = Service(Store(path, clock=lambda: clock[0]))
+    rnd = random.Random(7)
+    svc = Service(Store(path, clock=lambda: clock[0]), token=lambda n: "".join(rnd.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(n)))
+    hook = svc.subscribe("lin", "https://ops.ledgerline.example/hooks/debrief", ["item.awaiting_manager", "sync.done", "deal.at_risk"])
+    svc.create_key("lin", "tom", "Pipeline review sheet")
+    svc.adapters["webhooks"].failing[hook["url"]] = 1      # the team's endpoint is down once: the delivery retries
     tick = lambda s: clock.__setitem__(0, clock[0] + s)  # noqa: E731
     ts = "1795161600"
     zs = svc.s.setting("zoom_secret")
@@ -342,4 +743,15 @@ def demo_run(path=":memory:"):
         svc.update_setting("tom", "crm", "salesforce")
     except Forbidden as e:
         log.info("setting refused", extra={"ctx": {"who": "tom", "why": str(e)}})
+    stale = zoom_body("C-104")
+    try:                                                   # a captured request replayed later is refused by its timestamp
+        svc.webhook("Zoom", {"x-zm-request-timestamp": ts, "x-zm-signature": SRC.zoom_signature(zs, ts, stale)}, stale)
+    except PermissionError as e:
+        log.info("webhook refused", extra={"ctx": {"source": "Zoom", "why": str(e)}})
+
+    clock[0] = 1796025600.0                                # Monday 2026-11-30 08:00 UTC: the worker's daily tick
+    for _ in range(3):
+        svc.schedule()
+        svc.jobs.run_due()
+        tick(300)
     return svc

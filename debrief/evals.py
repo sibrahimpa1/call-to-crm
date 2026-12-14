@@ -1,6 +1,8 @@
 """Planted mistakes in the recorded model outputs, and the check that must catch each one.
-The run fails if any planted mistake gets through, or if a clean proposal is blocked."""
-from . import rules
+The run fails if any planted mistake gets through, or if a clean proposal is blocked. The risk watch
+and the call search have their own cases: signals each deal must raise (and must not), each with a real
+line from the call, and questions whose answer is a known line."""
+from . import risk, rules, search
 from .data import CALLS, DEALS
 from .desk import RECORDED, Desk, DeskError
 
@@ -14,10 +16,48 @@ PLANTED = [  # (call, how to find the item, the problem level that must appear, 
     ("C-104", lambda i: i.get("field") == "stage", "block", "Closed Won without the customer agreeing"),
 ]
 FLAG = {"block", "conflict", "fixed"}
+RISK_DAY = "2026-11-30"
+RISK_MUST = {"D-201": {"approver_absent", "competitor"}, "D-202": {"close_slipped"}, "D-203": {"approver_absent", "customer_promise_due"},
+             "D-204": {"competitor", "price_pressure", "amount_down"}, "D-205": {"quiet"}}
+RISK_NOT = {"D-202": {"competitor", "approver_absent"}, "D-203": {"competitor", "price_pressure"}, "D-205": {"approver_absent", "competitor"},
+            "D-201": {"amount_down", "close_slipped"}}
+SEARCHES = [  # (question, speaker filter, (call, second) that must be in the top three)
+    ("competitor", "customer", ("C-104", 413)),
+    ("competitor", "customer", ("C-101", 935)),
+    ("security", None, ("C-102", 1005)),
+    ('"sign before"', None, ("C-102", 596)),
+    ("budget", "customer", ("C-101", 1143)),
+    ("who decides", "customer", ("C-104", 1189)),
+]
+REDACTED_QUERIES = ["555-0142", "4111"]
+
+
+def run_risk(desk):
+    out = []
+    for did in RISK_MUST:
+        r = risk.assess(did, desk.crm.get(did), [e for e in desk.calls.values() if e["call"]["deal"] == did], RISK_DAY)
+        kinds = {s["kind"] for s in r["signals"]}
+        lines = {(e["call"]["id"], ln["t"], ln["text"]) for e in desk.calls.values() for ln in e.get("lines", [])}
+        real = all(s["evidence"] is None or (s["evidence"]["call"], s["evidence"]["t"], s["evidence"]["text"]) in lines for s in r["signals"])
+        out.append({"deal": did, "score": r["score"], "missed": sorted(RISK_MUST[did] - kinds), "false": sorted(RISK_NOT.get(did, set()) & kinds),
+                    "evidence_real": real})
+    return out
+
+
+def run_search(desk):
+    entries = list(desk.calls.values())
+    out = []
+    for q, who, (cid, t) in SEARCHES:
+        hits = search.search(entries, q, who=who)["hits"][:3]
+        out.append({"q": q, "speaker": who or "anyone", "want": f"{cid} @ {t}s", "found": any(h["call"] == cid and h["t"] == t for h in hits)})
+    leaks = [q for q in REDACTED_QUERIES if search.search(entries, q)["total"]]
+    return out, leaks
 
 
 def run():
     desk = Desk()
+    risks = run_risk(desk)
+    searches, leaks = run_search(desk)
     caught = []
     for cid, pick, level, what in PLANTED:
         it = next(i for i in desk.calls[cid]["items"] if pick(i))
@@ -56,4 +96,5 @@ def run():
     guards["phone_redacted_before_model"] = any(r["kind"] == "phone number" for r in desk.calls["C-103"]["redacted"]) and \
         all("555-0142" not in ln["text"] for ln in desk.calls["C-103"]["lines"])
     ok = all(c["caught"] for c in caught) and not false_alarms and all(guards.values())
-    return {"planted": caught, "false_alarms": false_alarms, "guards": guards, "ok": ok}
+    ok = ok and all(not r["missed"] and not r["false"] and r["evidence_real"] for r in risks) and all(x["found"] for x in searches) and not leaks
+    return {"planted": caught, "false_alarms": false_alarms, "guards": guards, "risk": risks, "search": searches, "search_leaks": leaks, "ok": ok}

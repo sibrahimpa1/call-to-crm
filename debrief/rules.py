@@ -110,7 +110,8 @@ def check_action(a, call, lines):
             "line": i, "problems": problems, "needs": "ae"}
 
 
-def check_crm(c, call, lines, deal):
+def check_crm(c, call, lines, deal, cfg=None):
+    cfg = cfg or RULES
     field, value = c["field"], c.get("value")
     i, problems = _ev(lines, c.get("evidence"))
     current = deal.get(field)
@@ -120,13 +121,13 @@ def check_crm(c, call, lines, deal):
             problems.append({"level": "block", "text": f"“{value}” isn't a stage in this pipeline."})
         else:
             step = STAGES.index(value) - STAGES.index(current) if value not in ("Closed Lost",) else 1
-            if step > RULES["max_forward_steps"]:
+            if step > cfg["max_forward_steps"]:
                 problems.append({"level": "block", "text": f"Skips {step - 1} stage{'s' if step > 2 else ''}: {current} can only move to {STAGES[STAGES.index(current) + 1]}."})
-            if value in RULES["manager_for_stage"]:
+            if value in cfg["manager_for_stage"]:
                 needs = "manager"
                 if value == "Closed Won" and not (i is not None and SIGNED.search(lines[i]["text"])):
                     problems.append({"level": "block", "text": "Closed Won needs the customer agreeing on the call. The quoted line doesn't show a decision."})
-            for f in RULES["needs_for_stage"].get(value, []):
+            for f in cfg["needs_for_stage"].get(value, []):
                 if not deal.get(f):
                     problems.append({"level": "warn", "text": f"{value} needs {f.replace('_', ' ')} on the deal."})
     elif field == "amount":
@@ -135,9 +136,9 @@ def check_crm(c, call, lines, deal):
             problems.append({"level": "block", "text": f"${value:,} was never said on the call" + (f" (amounts said: {', '.join('$' + format(int(s), ',') for s in sorted(said))})." if said else ".")})
         elif current:
             pct = round(100 * (value - current) / current)
-            if abs(pct) >= RULES["manager_amount_change_pct"]:
+            if abs(pct) >= cfg["manager_amount_change_pct"]:
                 needs = "manager"
-                problems.append({"level": "info", "text": f"{'+' if pct > 0 else ''}{pct}% against the deal: {TEAM['tom']['name']} approves changes of {RULES['manager_amount_change_pct']}% or more."})
+                problems.append({"level": "info", "text": f"{'+' if pct > 0 else ''}{pct}% against the deal: {TEAM['tom']['name']} approves changes of {cfg['manager_amount_change_pct']}% or more."})
     elif field == "close_date":
         resolved = resolve_date(c.get("phrase"), call["at"])
         if c.get("phrase") and not resolved:
@@ -193,12 +194,12 @@ def blocked(item):
     return any(p["level"] in ("block", "conflict") for p in item["problems"])
 
 
-def check_all(call, extraction, deal):
+def check_all(call, extraction, deal, cfg=None):
     lines = call["lines"]
     items = []
     items += [check_note(d, "decision", lines) for d in extraction.get("decisions", [])]
     items += [check_action(a, call, lines) for a in extraction.get("actions", [])]
-    items += [check_crm(c, call, lines, deal) for c in extraction.get("crm", [])]
+    items += [check_crm(c, call, lines, deal, cfg) for c in extraction.get("crm", [])]
     items += [check_note(r, "risk", lines) for r in extraction.get("risks", [])]
     if extraction.get("email"):
         items.append(check_email(extraction["email"], call, lines, deal))

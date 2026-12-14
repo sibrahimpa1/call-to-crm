@@ -1,4 +1,4 @@
-"""python -m debrief demo | eval | site"""
+"""python -m debrief demo | eval | site | service-demo | worker [--once]"""
 import json
 import sys
 
@@ -50,6 +50,31 @@ def main(argv):
         r = evals.run()
         print(json.dumps(r, indent=1))
         return 0 if r["ok"] else 1
+    if cmd == "service-demo":
+        from .service import demo_run
+        svc = demo_run()
+        for r in svc.snapshot()["risks"]:
+            print(f"{r['company']:<22} {r['level']:<6} {r['score']:>3}  " + "; ".join(s["text"] for s in r["signals"][:2]))
+        for m in svc.adapters["slack"].sent:
+            print(f"slack {m['channel']}: {m['text'][:110]}")
+        print("webhook deliveries:", len(svc.adapters["webhooks"].calls), "audit chain ok:", svc.audit.verify()["ok"])
+        return 0
+    if cmd == "worker":
+        import os
+        import time as _t
+
+        from .platform import logs
+        from .platform.store import Store
+        from .service import Service
+        logs.setup()
+        svc = Service(Store(os.environ.get("DEBRIEF_DB", "var/debrief.db")))
+        while True:
+            svc.schedule()
+            done = svc.jobs.run_due()
+            if "--once" in argv:
+                print(json.dumps({"ran": len(done), "jobs": svc.jobs.counts()}))
+                return 0
+            _t.sleep(30)
     if cmd == "site":
         from . import sitebuild
         print("wrote", sitebuild.build())

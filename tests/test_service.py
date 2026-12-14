@@ -6,6 +6,7 @@ from debrief import crms
 from debrief import sources as SRC
 from debrief.data import CALLS, DEALS
 from debrief.platform.auth import Forbidden
+from debrief.platform.store import Store
 from debrief.service import Service, demo_run, zoom_body
 
 
@@ -117,12 +118,14 @@ def test_api_smoke():
 
     from debrief.api import make_app
 
-    c = TestClient(make_app(Service()))
+    clock = [1795161600.0]
+    c = TestClient(make_app(Service(Store(clock=lambda: clock[0]))))
     b = zoom_body("C-103")
-    assert c.post("/api/sources/zoom/events", content=b, headers={"x-zm-request-timestamp": "1", "x-zm-signature": "v0=bad"}).status_code == 401
-    ok = c.post("/api/sources/zoom/events", content=b, headers={"x-zm-request-timestamp": "1", "x-zm-signature": SRC.zoom_signature("demo-zoom-secret", "1", b)})
+    ts = "1795161600"
+    assert c.post("/api/sources/zoom/events", content=b, headers={"x-zm-request-timestamp": ts, "x-zm-signature": "v0=bad"}).status_code == 401
+    ok = c.post("/api/sources/zoom/events", content=b, headers={"x-zm-request-timestamp": ts, "x-zm-signature": SRC.zoom_signature("demo-zoom-secret", ts, b)})
     assert ok.status_code == 200
-    assert c.get("/api/calls", headers={"X-User": "sara"}).json()[0]["id"] == "C-103"
+    assert c.get("/api/calls", headers={"X-User": "sara"}).json()["items"][0]["id"] == "C-103"
     assert c.put("/api/settings/crm", json={"value": "pipedrive"}, headers={"X-User": "maya"}).status_code == 403
     assert c.put("/api/settings/crm", json={"value": "pipedrive"}, headers={"X-User": "lin"}).status_code == 200
     assert c.get("/api/health").json()["crm"] == "pipedrive"

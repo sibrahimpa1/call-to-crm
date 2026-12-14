@@ -35,7 +35,8 @@ def extract(call, lines):
 
 
 class Desk:
-    def __init__(self, fail_first_patch=True, load_all=True):
+    def __init__(self, fail_first_patch=True, load_all=True, cfg=None):
+        self.rules = dict(cfg or rules.RULES)
         self.crm = MockCRM(DEALS, fail_first_patch=fail_first_patch)
         self.tasks, self.mail = MockTasks(), MockMail()
         self.log = []
@@ -51,7 +52,7 @@ class Desk:
             entry["lines"] = lines
             entry["redacted"] = removed
             seen = dict(call, lines=lines)
-            for it in rules.check_all(seen, extract(call, lines), self.crm.get(call["deal"])):
+            for it in rules.check_all(seen, extract(call, lines), self.crm.get(call["deal"]), self.rules):
                 it["state"] = "proposed"
                 it["decided_by"] = None
                 entry["items"].append(it)
@@ -73,7 +74,7 @@ class Desk:
         call = dict(entry["call"], lines=entry["lines"])
         deal = self.crm.get(call["deal"])
         if it["kind"] == "crm":
-            fresh = rules.check_crm({"field": it["field"], "value": it["to"], "evidence": entry["lines"][it["line"]]["text"] if it["line"] is not None else ""}, call, entry["lines"], deal)
+            fresh = rules.check_crm({"field": it["field"], "value": it["to"], "evidence": entry["lines"][it["line"]]["text"] if it["line"] is not None else ""}, call, entry["lines"], deal, self.rules)
             if it.get("conflict_resolved"):
                 fresh["problems"] = [p for p in fresh["problems"] if p["level"] != "conflict"]
             it.update(problems=fresh["problems"], needs=fresh["needs"])
