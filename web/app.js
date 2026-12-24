@@ -22,6 +22,7 @@
     });
     $("#me").innerHTML = A.face(me.name, "on") + '<span class="two"><b>' + A.esc(me.name) + "</b><small>" + A.esc(me.role) + "</small></span>" + A.icon("chevrons-up-down");
     $("#as").innerHTML = Object.keys(D.svc.users).map(function (u) { return '<option value="' + u + '"' + (u === S.user ? " selected" : "") + ">" + A.esc(A.name(u) + ", " + D.svc.users[u].role) + "</option>"; }).join("");
+    $("#reset").hidden = !!S.syncing || !A.touched();
     var h = document.querySelector("#view h1"); document.title = (h ? h.textContent + " · " : "") + "Debrief";
   }
   A.render = function () {
@@ -30,6 +31,7 @@
     if (S.view === "call") S.call = r.parts[1];
     A.views[S.view](r.parts, r.q);
     shell();
+    A.keep();
   };
   function arrive(first) {                    // a new address: set the call's focus from it, then show it
     var r = parse(), id = r.parts[1], at = r.parts[2] || "", c = r.parts[0] === "call" && A.call(id);
@@ -52,6 +54,7 @@
       var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([A.csv(csv.dataset.csv)], { type: "text/csv" })); a.download = csv.dataset.csv + ".csv"; a.click();
       return setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     }
+    if (e.target.closest("#reset")) { A.pause(); A.startOver(); return A.render(); }
     if (!b) return;
     if (b.dataset.act === "toast-undo") { var u = A.undoLast; A.undoLast = null; $("#toast").classList.remove("show"); if (u) { u(); A.render(); } return; }
     if (A.acts[b.dataset.act]) A.acts[b.dataset.act](b.dataset.id, b.dataset.arg);

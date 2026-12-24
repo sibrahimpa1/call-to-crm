@@ -2,13 +2,17 @@
    proposal. tests/test_parity.py runs both on the same cases and requires the same result. */
 var DebriefRules = (function () {
   "use strict";
-  var MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|K|thousand)?/g;
+  var MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|mm|million|bn|billion)\b)?/gi, TIMES = { k: 1e3, t: 1e3, m: 1e6, b: 1e9 };
   var HEDGE = /\b(check|confirm|before i promise|can't promise|not sure)\b/i;
   var SIGNED = /\b(signed|sign it|go ahead|we agree|let's do it|ready to move forward)\b/i;
+  var NOT_YET = /(\b(not|never|before|until|once|if|unless|when|whether|without|cannot)|n't)\b/i;
+  function saysYes(text) {
+    return (text.replace(/’/g, "'").match(/[^.!?]+[.!?]?/g) || []).some(function (part) { var m = SIGNED.exec(part); return !!m && !/\?$/.test(part) && !NOT_YET.test(part.slice(0, m.index)); });
+  }
 
   function money(text) {
     var out = [], m; MONEY.lastIndex = 0;
-    while ((m = MONEY.exec(text))) { var v = parseFloat(m[1].replace(/,/g, "")); if (m[2]) v *= 1000; out.push(v); }
+    while ((m = MONEY.exec(text))) { var v = parseFloat(m[1].replace(/,/g, "")); if (m[2]) v = Math.round(v * TIMES[m[2].charAt(0).toLowerCase()] * 100) / 100; out.push(v); }
     return out;
   }
   function moneySaid(lines) { var s = {}; lines.forEach(function (l) { money(l.text).forEach(function (v) { s[v] = 1; }); }); return s; }
@@ -28,14 +32,15 @@ var DebriefRules = (function () {
         if (step > R.max_forward_steps) problems.push({ level: "block", text: "Skips " + (step - 1) + " stage" + (step > 2 ? "s" : "") + ": " + current + " can only move to " + S[S.indexOf(current) + 1] + "." });
         if (R.manager_for_stage.indexOf(value) >= 0) {
           needs = "manager";
-          if (value === "Closed Won" && !(line !== null && line !== undefined && SIGNED.test(lines[line].text)))
+          if (value === "Closed Won" && !(line !== null && line !== undefined && !D.team[lines[line].who] && saysYes(lines[line].text)))
             problems.push({ level: "block", text: "Closed Won needs the customer agreeing on the call. The quoted line doesn't show a decision." });
         }
         (R.needs_for_stage[value] || []).forEach(function (f) { if (!deal[f]) problems.push({ level: "warn", text: value + " needs " + f.replace(/_/g, " ") + " on the deal." }); });
       }
     } else if (field === "amount") {
       var said = moneySaid(lines), keys = Object.keys(said).map(Number).sort(function (a, b) { return a - b; });
-      if (!said[value]) problems.push({ level: "block", text: "$" + fmt(value) + " was never said on the call" + (keys.length ? " (amounts said: " + keys.map(function (s) { return "$" + fmt(s); }).join(", ") + ")." : ".") });
+      if (typeof value !== "number") problems.push({ level: "block", text: "No amount yet. Enter one that was said on the call." });
+      else if (!said[value]) problems.push({ level: "block", text: "$" + fmt(value) + " was never said on the call" + (keys.length ? " (amounts said: " + keys.map(function (s) { return "$" + fmt(s); }).join(", ") + ")." : ".") });
       else if (current) {
         var pct = pyRound(100 * (value - current) / current);
         if (Math.abs(pct) >= R.manager_amount_change_pct) {
@@ -151,7 +156,8 @@ var DebriefRules = (function () {
   function days(a, b) { return Math.round((Date.parse(b.slice(0, 10) + "T00:00:00Z") - Date.parse(a.slice(0, 10) + "T00:00:00Z")) / 86400000); }
   function fmtMoney(v) { return "$" + Number(v).toLocaleString("en-US"); }
   function assess(dealId, deal, entries, today, D) {
-    var calls = entries.filter(function (e) { return !e.call.failed && e.lines && e.lines.length; })
+    var closed = deal.stage === "Closed Won" || deal.stage === "Closed Lost";
+    var calls = closed ? [] : entries.filter(function (e) { return !e.call.failed && e.lines && e.lines.length; })
       .sort(function (a, b) { return a.call.at < b.call.at ? -1 : a.call.at > b.call.at ? 1 : 0; });
     var sig = [];
     function add(kind, text, ev, weight) { sig.push({ kind: kind, text: text, evidence: ev || null, weight: weight == null ? RISK_W[kind] : weight, next: RISK_NEXT[kind] }); }
@@ -216,6 +222,6 @@ var DebriefRules = (function () {
   }
 
   function blocked(item) { return item.problems.some(function (p) { return p.level === "block" || p.level === "conflict"; }); }
-  return { money: money, checkCrm: checkCrm, checkEmail: checkEmail, blocked: blocked, nameOf: nameOf, search: search, assess: assess };
+  return { money: money, checkCrm: checkCrm, checkEmail: checkEmail, saysYes: saysYes, blocked: blocked, nameOf: nameOf, search: search, assess: assess };
 })();
 if (typeof module !== "undefined") module.exports = DebriefRules;

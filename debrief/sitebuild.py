@@ -74,7 +74,9 @@ def svc_payload():
 
 def build(out=ROOT / "site" / "index.html"):
     html = (WEB / "index.html").read_text()
-    data = json.dumps(payload(), separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    data = payload()
+    data["build"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:12]     # work kept in a tab belongs to one build
+    data = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
     js = "\n".join((WEB / f).read_text() for f in SCRIPTS)
     assert "</script" not in js.lower()
     digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()

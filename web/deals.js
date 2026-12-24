@@ -7,7 +7,7 @@ var DebriefDeals = (function () {
   var NEEDS = { Discovery: ["sponsor"], Evaluation: ["sponsor", "signer"], Proposal: ["signer", "evaluator"], Negotiation: ["signer"] };
   var ASKED = /\b(please|could you|can you|still need|still waiting|haven't|never|i'd want|we'd want|where is)\b/i;
   var DONE = /\b(got|received|shows|liked|approved|arrived|came through|as promised|here is|thanks for the|thank you for the)\b/i;
-  var SIGNED = /\b(signed|sign it|go ahead|we agree|let's do it|ready to move forward)\b/i;
+  var saysYes = (typeof module !== "undefined" ? require("./rules.js") : DebriefRules).saysYes, CLOSED = { "Closed Won": "won", "Closed Lost": "lost" };
   var RIVAL = /\b(demo from|offered us|also (looking at|talking to)|another vendor|switch(ing)? to)\b/i;
   var FIELD = { price: "amount", sign_by: "close_date" };
   function plain(t) { return t.toLowerCase().replace(/’/g, "'"); }
@@ -70,7 +70,7 @@ var DebriefDeals = (function () {
     entries.forEach(function (e) {
       e.read.facts.forEach(function (f) {
         var it = FIELD[f.key] ? item(entries, f.call, f.line, "crm", FIELD[f.key]) : null;
-        if (it && it.state === "rejected") return;
+        if (it && it.state === "rejected") { if (it.conflict_resolved === "crm") delete by[f.key]; return; }
         (by[f.key] = by[f.key] || []).push({ value: f.value, call: f.call, line: f.line, at: f.at, who: f.who });
       });
     });
@@ -97,6 +97,7 @@ var DebriefDeals = (function () {
     }).sort(function (a, b) { return rank(a) - rank(b) || (a.met ? 0 : 1) - (b.met ? 0 : 1) || cmp(a.name, b.name); });
   }
   function gaps(deal, group, state) {
+    if (CLOSED[deal.stage]) return [];
     var out = [], met = group.filter(function (p) { return p.met; });
     var add = function (kind, role, person, ask, evidence) {
       var id = kind + ":" + (person || role || "deal");
@@ -132,7 +133,7 @@ var DebriefDeals = (function () {
       yes = null;
       e.lines.forEach(function (ln, i) {
         if (D.team[ln.who]) return;
-        if (!yes && SIGNED.test(plain(ln.text))) yes = { call: e.call.id, line: i };
+        if (!yes && saysYes(ln.text)) yes = { call: e.call.id, line: i };
         if (RIVAL.test(ln.text) || (deal.competitor && ln.text.toLowerCase().indexOf(deal.competitor.toLowerCase()) >= 0)) rival = { call: e.call.id, line: i };
       });
     });
@@ -145,19 +146,19 @@ var DebriefDeals = (function () {
     var good = checks.filter(function (c) { return c.ok || c.assumed; }).map(function (c) { return c.id; });
     var all_ = function (l) { return l.every(function (c) { return has(good, c); }); };
     var amount = price ? price.value : deal.amount == null ? null : deal.amount, crm = deal.close_date || null;
-    var backed = when && !has(good, "date") ? "later" : amount && all_(CHECKS) ? "commit" : amount && all_(FOR_BEST) ? "best" : "pipeline";
+    var closed = CLOSED[deal.stage] || null, backed = closed ? closed : when && !has(good, "date") ? "later" : amount && all_(CHECKS) ? "commit" : amount && all_(FOR_BEST) ? "best" : "pipeline";
     return { deal: id, company: deal.company, owner: deal.owner, stage: deal.stage, crm_amount: deal.amount == null ? null : deal.amount, crm_close: crm, amount: amount, close: when ? when.value : crm,
-             rep: state.rep || "pipeline", manager: state.manager || null, backed: backed, checks: checks, missing: CHECKS.filter(function (c) { return !has(good, c); }),
-             in_quarter: !!((crm && crm <= end) || (when && when.value <= end)) };
+             rep: state.rep || "pipeline", manager: state.manager || null, backed: backed, closed: closed, checks: checks, missing: CHECKS.filter(function (c) { return !has(good, c); }),
+             in_quarter: !closed && !!((crm && crm <= end) || (when && when.value <= end)) };
   }
   function forecast(deals, entries, states, today, quarter, assume, D) {
     var order = { commit: 0, best: 1, pipeline: 2, omitted: 3 };
     var rows = Object.keys(deals).map(function (d) { return row(d, deals[d], entries.filter(function (e) { return e.call.deal === d; }), states[d] || {}, today, quarter.end, assume || [], D); });
-    rows.sort(function (a, b) { return (a.in_quarter ? 0 : 1) - (b.in_quarter ? 0 : 1) || order[a.rep] - order[b.rep] || (b.crm_amount || 0) - (a.crm_amount || 0) || cmp(a.deal, b.deal); });
+    rows.sort(function (a, b) { return (a.closed ? 1 : 0) - (b.closed ? 1 : 0) || (a.in_quarter ? 0 : 1) - (b.in_quarter ? 0 : 1) || order[a.rep] - order[b.rep] || (b.crm_amount || 0) - (a.crm_amount || 0) || cmp(a.deal, b.deal); });
     var q = rows.filter(function (r) { return r.in_quarter; }), sum = function (f, k) { return q.filter(f).reduce(function (a, r) { return a + (r[k] || 0); }, 0); };
     var total = { rep: sum(function (r) { return r.rep === "commit"; }, "crm_amount"), manager: sum(function (r) { return ((r.manager || {}).call || r.rep) === "commit"; }, "crm_amount"),
-                  backed: sum(function (r) { return r.backed === "commit"; }, "amount"), best: sum(function (r) { return r.backed === "best"; }, "amount"), won: quarter.won, target: quarter.target };
-    total.short = Math.max(0, quarter.target - quarter.won - total.backed);
+                  backed: sum(function (r) { return r.backed === "commit"; }, "amount"), best: sum(function (r) { return r.backed === "best"; }, "amount"), won: quarter.won + rows.filter(function (r) { return r.closed === "won"; }).reduce(function (a, r) { return a + (r.crm_amount || 0); }, 0), target: quarter.target };
+    total.short = Math.max(0, quarter.target - total.won - total.backed);
     var moves = q.filter(function (r) { return r.amount && has(["best", "pipeline"], r.backed); }).map(function (r) { return { deal: r.deal, amount: r.amount, missing: r.missing }; })
       .sort(function (a, b) { return a.missing.length - b.missing.length || b.amount - a.amount || cmp(a.deal, b.deal); });
     return { quarter: quarter.id, rows: rows, total: total, moves: moves };

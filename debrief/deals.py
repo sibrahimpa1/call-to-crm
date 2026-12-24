@@ -14,9 +14,10 @@ from datetime import date
 from . import transcript as T
 from .data import CONTACTS, TEAM
 from .risk import COMPETITOR_SAID
-from .rules import SIGNED, resolve_date
+from .rules import resolve_date, says_yes
 
 ROLES = ("signer", "sponsor", "evaluator", "user", "legal")
+CLOSED = {"Closed Won": "won", "Closed Lost": "lost"}
 CATEGORIES = ("commit", "best", "pipeline", "omitted")
 STATES = ("kept", "broken")
 CHECKS = ("price", "date", "signer", "yes", "promises", "rival")
@@ -176,6 +177,8 @@ def facts(entries):
             field = FACT_FIELD.get(f["key"])
             it = _item(entries, f["call"], f["line"], "crm", field) if field else None
             if it and it["state"] == "rejected":
+                if it.get("conflict_resolved") == "crm":                 # the CRM was right, so nothing said before counts either
+                    by.pop(f["key"], None)
                 continue
             by.setdefault(f["key"], []).append({k: f[k] for k in ("value", "call", "line", "at", "who")})
     out = []
@@ -210,6 +213,8 @@ def people(entries, state):
 
 def gaps(deal, group, state):
     out = []
+    if deal["stage"] in CLOSED:
+        return out
 
     def add(kind, role=None, person=None, ask=None, evidence=None):
         gid = f"{kind}:{person or role or 'deal'}"
@@ -268,7 +273,7 @@ def row(deal_id, deal, entries, state, today, end, assume=()):
         for i, ln in enumerate(e["lines"]):
             if ln["who"] in TEAM:
                 continue
-            if yes is None and SIGNED.search(_plain(ln["text"])):
+            if yes is None and says_yes(ln["text"]):
                 yes = {"call": e["call"]["id"], "line": i}
             if COMPETITOR_SAID.search(ln["text"]) or (deal.get("competitor") and deal["competitor"].lower() in ln["text"].lower()):
                 rival = {"call": e["call"]["id"], "line": i}
@@ -284,7 +289,10 @@ def row(deal_id, deal, entries, state, today, end, assume=()):
     checks = [{"id": c, "ok": found[c][0], "assumed": not found[c][0] and f"{deal_id}:{c}" in assume, "value": found[c][1], "evidence": found[c][2]} for c in CHECKS]
     good = {c["id"] for c in checks if c["ok"] or c["assumed"]}
     amount = price["value"] if price else deal.get("amount")
-    if when and "date" not in good:
+    closed = CLOSED.get(deal["stage"])
+    if closed:
+        backed = closed
+    elif when and "date" not in good:
         backed = "later"
     elif amount and all(c in good for c in CHECKS):
         backed = "commit"
@@ -295,23 +303,23 @@ def row(deal_id, deal, entries, state, today, end, assume=()):
     boss = state.get("manager")
     return {"deal": deal_id, "company": deal["company"], "owner": deal["owner"], "stage": deal["stage"], "crm_amount": deal.get("amount"), "crm_close": deal.get("close_date"),
             "amount": amount, "close": when["value"] if when else deal.get("close_date"), "rep": state.get("rep") or "pipeline", "manager": boss,
-            "backed": backed, "checks": checks, "missing": [c["id"] for c in checks if c["id"] not in good],
-            "in_quarter": bool((deal.get("close_date") and deal["close_date"] <= end) or (when and when["value"] <= end))}
+            "backed": backed, "closed": closed, "checks": checks, "missing": [c["id"] for c in checks if c["id"] not in good],
+            "in_quarter": not closed and bool((deal.get("close_date") and deal["close_date"] <= end) or (when and when["value"] <= end))}
 
 
 def forecast(deals, entries, states, today, quarter, assume=()):
     """The quarter as the reps call it, as the manager calls it, and as the calls back it."""
     rows = [row(d, deals[d], [e for e in entries if e["call"]["deal"] == d], states.get(d, {}), today, quarter["end"], assume) for d in deals]
     order = {"commit": 0, "best": 1, "pipeline": 2, "omitted": 3}
-    rows.sort(key=lambda r: (not r["in_quarter"], order[r["rep"]], -(r["crm_amount"] or 0), r["deal"]))
+    rows.sort(key=lambda r: (bool(r["closed"]), not r["in_quarter"], order[r["rep"]], -(r["crm_amount"] or 0), r["deal"]))
     q = [r for r in rows if r["in_quarter"]]
     called = lambda r: (r["manager"] or {}).get("call") or r["rep"]  # noqa: E731
     total = {"rep": sum(r["crm_amount"] or 0 for r in q if r["rep"] == "commit"),
              "manager": sum(r["crm_amount"] or 0 for r in q if called(r) == "commit"),
              "backed": sum(r["amount"] or 0 for r in q if r["backed"] == "commit"),
              "best": sum(r["amount"] or 0 for r in q if r["backed"] == "best"),
-             "won": quarter["won"], "target": quarter["target"]}
-    total["short"] = max(0, quarter["target"] - quarter["won"] - total["backed"])
+             "won": quarter["won"] + sum(r["crm_amount"] or 0 for r in rows if r["closed"] == "won"), "target": quarter["target"]}
+    total["short"] = max(0, quarter["target"] - total["won"] - total["backed"])
     moves = [{"deal": r["deal"], "amount": r["amount"], "missing": r["missing"]} for r in q if r["amount"] and r["backed"] in ("best", "pipeline")]
     moves.sort(key=lambda m: (len(m["missing"]), -m["amount"], m["deal"]))
     return {"quarter": quarter["id"], "rows": rows, "total": total, "moves": moves}

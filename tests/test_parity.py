@@ -25,7 +25,7 @@ def cases():
         deal = DEALS[c["deal"]]
         said = sorted(T.money_said(lines))
         for line in (0, len(lines) - 1, None):
-            for v in said + [12345, 99000]:
+            for v in said + [12345, 99000, None]:
                 out.append({"kind": "crm", "field": "amount", "value": v, "line": line, "call": call, "deal": deal})
             for s in STAGES + ["Won-ish"]:
                 out.append({"kind": "crm", "field": "stage", "value": s, "line": line, "call": call, "deal": deal})
@@ -39,6 +39,11 @@ def cases():
                 out.append({"kind": "email", "email": {"to": to, "subject": em["subject"], "body": body}, "call": call, "deal": deal})
         for s in STAGES:                                # a closed deal can't be moved by a call
             out.append({"kind": "crm", "field": "stage", "value": s, "line": 0, "call": call, "deal": dict(deal, stage="Closed Won")})
+    base = {"at": "2026-11-24T14:00", "speakers": {"maya": "Maya Chen", "c-elena": "Elena Brooks"}}
+    for who, text in [(w, t) for w in ("maya", "c-elena") for t in ("Yes, let’s do it.", "We haven't signed it.", "Go ahead? Not yet.", "If it holds, we agree.", "Fine. Go ahead.", "$1.2M or $30 kids or $2 million")]:
+        call = dict(base, lines=[{"t": 1, "who": who, "text": "Thanks for today everyone. " + text}])
+        out.append({"kind": "crm", "field": "stage", "value": "Closed Won", "line": 0, "call": call, "deal": dict(DEALS["D-202"], stage="Negotiation")})
+        out += [{"kind": "crm", "field": "amount", "value": v, "line": 0, "call": call, "deal": DEALS["D-202"]} for v in (1200000, 30, 30000, 2000000)]
     return out
 
 
@@ -69,6 +74,9 @@ def risk_cases():
     am = next(i for i in d.calls["C-104"]["items"] if i.get("field") == "amount")
     d.edit(am["id"], "maya", to=13500)
     states.append(d)
+    d = Desk()
+    d.crm.deals["D-201"]["stage"] = "Closed Lost"
+    states.append(d)
     out = []
     for desk in states:
         for day in ("2026-11-27", "2026-11-30", "2026-12-09"):
@@ -92,8 +100,11 @@ def deal_cases():
     d.decide(acts[0]["id"], "maya", False)
     d.edit(acts[-1]["id"], "maya", due="2026-12-01")
     d.crm.deals["D-203"]["competitor"] = "SFTP"
+    d.resolve_conflict(next(i["id"] for i in d.calls["C-102"]["items"] if i.get("field") == "amount"), "maya", "crm")
+    closed = Desk()
+    closed.crm.deals["D-205"]["stage"], closed.crm.deals["D-204"]["stage"] = "Closed Won", "Closed Lost"
     out = []
-    for desk, states in ((Desk(), base), (d, touched)):
+    for desk, states in ((Desk(), base), (d, touched), (closed, base)):
         ents = [{"call": e["call"], "lines": e.get("lines", []), "items": e["items"], "read": e.get("read")} for e in desk.entries()]
         for day in ("2026-11-12", "2026-11-27", "2027-01-05"):
             for dl in DEALS:

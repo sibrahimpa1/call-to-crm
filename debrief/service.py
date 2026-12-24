@@ -226,7 +226,7 @@ class Service:
 
         @self.jobs.handler("crm.sync")
         def sync(p, job):
-            return self._sync(p["call"], p["user"])
+            return self._sync(p["call"], p["user"], p.get("rev"))
 
     def _role(self, who):
         return self.roles.user(who)["role"]
@@ -424,6 +424,8 @@ class Service:
         cid = entry["call"]["id"]
         self._owner_check(who, entry, "call.review", f"item:{item_id}")
         self._expect(cid, expect)
+        if accept and (it["state"] == "accepted" or (it["state"] == "awaiting_manager" and self._role(who) != "Sales manager")):
+            return it                                              # someone already did this: keep their decision and their undo step
         self._remember(who, entry)
         self._decide(who, entry, it, accept)
         self._refresh(cid)
@@ -439,7 +441,13 @@ class Service:
 
     def _remember(self, who, entry):
         """Keep the review as it was, so the last ten steps can be undone."""
+        self._changed(entry)
         entry["undo"] = [*entry.get("undo", []), {"by": who, "items": copy.deepcopy(entry["items"])}][-10:]
+
+    def _changed(self, entry):
+        """A sync that is still waiting to run was asked for before this change, so it no longer counts."""
+        if entry.get("asked") == entry["rev"]:
+            entry["rev"] += 1
 
     @atomic
     def undo(self, who, call_id, expect=None):
@@ -453,6 +461,7 @@ class Service:
             raise ValueError("nothing to undo")
         if entry["undo"][-1]["by"] != who:
             raise ValueError(f"{USERS[entry['undo'][-1]['by']]['name']} made the last change")
+        self._changed(entry)
         waiting = {i["id"]: i for i in entry["items"] if i["state"] == "awaiting_manager"}
         entry["items"] = entry["undo"].pop()["items"]
         for it in entry["items"]:
@@ -535,21 +544,34 @@ class Service:
         if e["status"] != "ready":
             raise ValueError({"review": "decide every proposal first", "manager": "waiting for the manager", "synced": "already synced",
                               "failed": "no transcript to sync"}[e["status"]])
-        job = self.jobs.enqueue("crm.sync", {"call": call_id, "user": who}, key=f"sync:{call_id}:r{e['rev']}")
+        def ask():
+            return self.jobs.enqueue("crm.sync", {"call": call_id, "user": who, "rev": e["rev"]}, key=f"sync:{call_id}:r{e['rev']}")
+        job = ask()
+        if job["duplicate"] and job["status"] == "dead":             # it gave up during an outage: try again
+            self.jobs.retry(job["id"], who)
+            job["status"] = "queued"
+        elif job["duplicate"] and job["status"] == "dropped":
+            e["rev"] += 1
+            job = ask()
+        e["asked"] = e["rev"]
+        self._save(call_id)
         self.audit.record(who, "sync.requested", f"call:{call_id}", {"crm": self.s.setting("crm")}, role=self._role(who))
         return job
 
-    def _sync(self, call_id, user):
+    def _sync(self, call_id, user, rev=None):
         crm = self.s.setting("crm")
         self.adapters["crm"].call("deals.batch_read", call=call_id)          # a 502 here retries the job before anything is written
         e = self.desk.calls[call_id]
+        if rev not in (None, e["rev"]):
+            return {"stopped": "the review changed after this sync was asked for"}
         acc = [i for i in e["items"] if i["state"] == "accepted"]
         fields = {i["field"]: i["to"] for i in acc if i["kind"] == "crm"}
         crms.to_crm(crm, fields)                                             # refuse an unmapped field before writing
         if e["status"] == "synced":                                          # the job ran twice: nothing left to write
             return {"steps": len(e["synced"]["steps"])}
         try:
-            done = self.desk.sync(call_id, user, at=e["call"]["at"][:10] + "T18:00")
+            done = self.desk.sync(call_id, user, at=e["call"]["at"][:10] + "T18:00",
+                                  done_at=datetime.fromtimestamp(self.s.clock(), timezone.utc).strftime("%Y-%m-%dT%H:%M"))
         except ChangedInCRM as err:
             self._refresh(call_id)
             self.audit.record("system", "sync.stopped", f"call:{call_id}", {"why": str(err)}, role="system")
@@ -558,7 +580,7 @@ class Service:
                                               "text": f"{e['call']['title']} was not synced. {err}. Pick which value to keep."}, key=f"slack:{key}")
             return {"stopped": str(err)}
         tasks = [{"text": i["text"], "owner": i["owner"], "due": i["due"]} for i in acc if i["kind"] == "action" and i.get("owner")]
-        reqs = crms.requests(crm, e["call"]["deal"], fields, RECORDED.get(call_id, {}).get("summary", ""), tasks, f"{call_id}-r{e['rev']}")
+        reqs = crms.requests(crm, e["call"]["deal"], fields, e.get("summary") or RECORDED.get(call_id, {}).get("summary", ""), tasks, f"{call_id}-r{e['rev']}")
         self.s.put("syncs", call_id, {"call": call_id, "crm": crm, "by": user, "steps": done["steps"], "requests": reqs}, status="done")
         self._refresh(call_id)
         self.emit("sync.done", {"call": call_id, "deal": e["call"]["deal"], "crm": crm, "fields": fields, "tasks": len(tasks)}, key=f"{call_id}:r{e['rev']}")
@@ -675,7 +697,7 @@ class Service:
             raise KeyError(call_id)
         e = self.desk.calls.get(call_id) or self.desk.past.get(call_id)
         return {"call": dict(_clean(row), status=row["_status"]), "review": e and {k: e[k] for k in ("status", "items", "rev", "synced", "redacted")},
-                "lines": e and e.get("lines"), "stats": e and e.get("stats"), "version": e and (1 if e.get("past") else self.version(call_id)),
+                "summary": e and (e.get("summary") or e["call"].get("summary") or RECORDED.get(call_id, {}).get("summary")), "lines": e and e.get("lines"), "stats": e and e.get("stats"), "version": e and (1 if e.get("past") else self.version(call_id)),
                 "can_undo": bool(e and e["status"] != "synced" and e.get("undo") and e["undo"][-1]["by"] == who)}
 
     @atomic

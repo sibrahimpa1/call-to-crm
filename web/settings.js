@@ -92,7 +92,7 @@
   }
   A.acts["apply-thr"] = function () { var p = S.pct; rule("Changes of " + p + "% or more go to Tom", function () { S.rules.manager_amount_change_pct = p; }); };
   A.acts.ungate = function (id, g) { rule("Removed: " + g, function () { S.gated = S.gated.filter(function (x) { return x !== g; }); }); };
-  A.forms.gate = function () { var v = A.$("#newgate").value.trim().toLowerCase(); if (v && S.gated.indexOf(v) < 0) rule("Added: " + v, function () { S.gated.push(v); }); };
+  A.forms.gate = function () { var v = A.$("#newgate").value.trim().toLowerCase(); A.$("#newgate").value = ""; if (v && S.gated.indexOf(v) < 0) rule("Added: " + v, function () { S.gated.push(v); }); };
   A.slide = function (v) { S.pct = +v; A.$("#thrv").textContent = v + "%"; A.$("#whatif").innerHTML = whatIf(+v); A.$('[data-act="apply-thr"]').disabled = !A.can("settings.edit") || +v === S.rules.manager_amount_change_pct; };
 
   A.csv = function (what) {

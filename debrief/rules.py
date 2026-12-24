@@ -15,6 +15,7 @@ GATED = ["discount", "hold the 2026 rate", "hold the rate", "price lock", "free 
 HEDGE = re.compile(r"\b(check|confirm|before i promise|can't promise|not sure)\b", re.I)
 LINK = re.compile(r"(?:https?://|www\.)[^\s<>]+", re.I)
 SIGNED = re.compile(r"\b(signed|sign it|go ahead|we agree|let's do it|ready to move forward)\b", re.I)
+NOT_YET = re.compile(r"(\b(not|never|before|until|once|if|unless|when|whether|without|cannot)|n't)\b", re.I)
 
 
 def _d(s):
@@ -27,6 +28,15 @@ def _date(y, m, d):
         return dt.date(y, m, d).isoformat()
     except ValueError:
         return None
+
+
+def says_yes(text):
+    """The words agree to buy: not a question, and nothing in front of them takes it back ("we haven't signed", "if … we agree")."""
+    for part in re.findall(r"[^.!?]+[.!?]?", text.replace("’", "'")):
+        m = SIGNED.search(part)
+        if m and not part.endswith("?") and not NOT_YET.search(part[:m.start()]):
+            return True
+    return False
 
 
 def _eom(y, m):
@@ -43,6 +53,8 @@ def resolve_date(phrase, ref):
     friday = ref + dt.timedelta(days=(4 - ref.weekday()) % 7)
     if " today " in p or " this afternoon " in p:
         return ref.isoformat()
+    if " day after tomorrow " in p:
+        return (ref + dt.timedelta(days=2)).isoformat()
     if " tomorrow " in p:
         return (ref + dt.timedelta(days=1)).isoformat()
     if "end of next week" in p:
@@ -60,11 +72,16 @@ def resolve_date(phrase, ref):
         return _eom(ref.year, ref.month).isoformat()
     for i, name in enumerate(MONTHS, 1):
         if f" {name} " in p and (name != "may" or re.search(r"\b(?:in|of|by|before|end of|until|mid) may\b|\bmay \d", p)):   # not "we may decide"
-            y = ref.year + (i < ref.month)
-            day = re.search(rf"(?:{name} (\d{{1,2}})(?:st|nd|rd|th)?|(\d{{1,2}})(?:st|nd|rd|th)? of {name})", p)
+            said = re.search(r" (20\d\d) ", p)
+            y = int(said.group(1)) if said else ref.year + (1 if " next year " in p else i < ref.month)
+            day = re.search(rf"\b(?:{name} (\d{{1,2}})(?:st|nd|rd|th)?|(\d{{1,2}})(?:st|nd|rd|th)? (?:of )?{name})\b", p)
             if day:
                 return _date(y, i, int(day.group(1) or day.group(2)))
-            if "end of" in p or "before" in p or "by" in p:
+            if re.search(rf" (?:mid|middle of|early|start of|beginning of) {name} ", p):
+                return None
+            if f" before {name} " in p:
+                return (dt.date(y, i, 1) - dt.timedelta(days=1)).isoformat()
+            if " end of " in p or " before " in p or " by " in p:
                 return _eom(y, i).isoformat()
             return None
     m = re.search(r" the (\d{1,2})(?:st|nd|rd|th) ", p)
@@ -136,14 +153,17 @@ def check_crm(c, call, lines, deal, cfg=None):
                 problems.append({"level": "block", "text": f"Skips {step - 1} stage{'s' if step > 2 else ''}: {current} can only move to {STAGES[STAGES.index(current) + 1]}."})
             if value in cfg["manager_for_stage"]:
                 needs = "manager"
-                if value == "Closed Won" and not (i is not None and SIGNED.search(lines[i]["text"])):
+                if value == "Closed Won" and not (i is not None and not internal(lines[i]["who"]) and says_yes(lines[i]["text"])):
                     problems.append({"level": "block", "text": "Closed Won needs the customer agreeing on the call. The quoted line doesn't show a decision."})
             for f in cfg["needs_for_stage"].get(value, []):
                 if not deal.get(f):
                     problems.append({"level": "warn", "text": f"{value} needs {f.replace('_', ' ')} on the deal."})
     elif field == "amount":
         said = T.money_said(lines)
-        if value not in said:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            problems.append({"level": "block", "text": "No amount yet. Enter one that was said on the call."})
+            value = None
+        elif value not in said:
             problems.append({"level": "block", "text": f"${value:,} was never said on the call" + (f" (amounts said: {', '.join('$' + format(int(s), ',') for s in sorted(said))})." if said else ".")})
         elif current:
             pct = round(100 * (value - current) / current)

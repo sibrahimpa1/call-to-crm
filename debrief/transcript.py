@@ -10,7 +10,8 @@ CARD = re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")
 IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
 SSN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
-MONEY = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|K|thousand)?")
+MONEY = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|mm|million|bn|billion)\b)?", re.I)
+TIMES = {"k": 1e3, "t": 1e3, "m": 1e6, "b": 1e9}
 WORD = re.compile(r"[a-z0-9$%]+")
 
 
@@ -56,7 +57,7 @@ def money(text):
     for m in MONEY.finditer(text):
         v = float(m.group(1).replace(",", ""))
         if m.group(2):
-            v *= 1000
+            v = round(v * TIMES[m.group(2)[0].lower()], 2)
         out.append(int(v) if v == int(v) else v)
     return out
 

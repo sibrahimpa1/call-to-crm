@@ -59,11 +59,11 @@
     var h = '<form class="edit" data-form="edit" data-id="' + i.id + '">', cancel = A.btn("Cancel", "cancel");
     if (i.kind === "crm") {
       h += '<label for="ed">' + A.FIELD[i.field] + "</label>" + (i.field === "stage" ? '<select id="ed">' + A.options(D.stages, i.to) + "</select>"
-        : '<input id="ed" ' + (i.field === "amount" ? 'type="number" min="0" step="any" required' : i.field === "close_date" ? 'type="date" required' : 'type="text" maxlength="300" required') + ' value="' + esc(i.to) + '">');
+        : '<input id="ed" ' + (i.field === "amount" ? 'type="number" min="0.01" max="1000000000" step="any" required' : i.field === "close_date" ? 'type="date" required' : 'type="text" maxlength="200" required') + ' value="' + esc(i.to) + '">');
     } else if (i.kind === "action") {
       h += (i.waiting_on ? "" : '<label for="ed-owner">Owner</label><select id="ed-owner">' + Object.keys(D.team).map(function (u) { return '<option value="' + u + '"' + (u === i.owner ? " selected" : "") + ">" + esc(A.name(u)) + "</option>"; }).join("") + "</select>") +
         '<label for="ed-due">Due</label><input id="ed-due" type="date" value="' + esc(i.due || "") + '">';
-    } else h += '<label for="ed-body">Message</label><textarea id="ed-body" rows="14" maxlength="5000">' + esc(i.body) + '</textarea><div id="ed-check" role="status">' + problems(i.problems) + "</div>";
+    } else h += '<label for="ed-body">Message</label><textarea id="ed-body" rows="14" maxlength="10000">' + esc(i.body) + '</textarea><div id="ed-check" role="status">' + problems(i.problems) + "</div>";
     return h + '<div class="row"><button class="btn primary">Check and save</button>' + cancel + "</div></form>";
   }
   function body(c, i) {
@@ -181,8 +181,9 @@
     if (i.kind === "crm") {
       v = A.$("#ed").value.trim();
       if (!v) return A.toast("Enter a value.");
-      if (i.field === "amount") { v = Number(v); if (!(v >= 0 && isFinite(v))) return A.toast("Enter an amount."); }
+      if (i.field === "amount") { v = Number(v); if (!(v > 0 && v <= 1e9)) return A.toast("Enter an amount above zero."); }
     }
+    if (i.kind === "email" && !A.$("#ed-body").value.trim()) return A.toast("Write a message, or reject the draft.");
     var owner = A.$("#ed-owner") && A.$("#ed-owner").value, due = A.$("#ed-due") && A.$("#ed-due").value, text = A.$("#ed-body") && A.$("#ed-body").value;
     A.step(c, function () { return blocked(i) ? "Saved. It still has a problem to fix." : "Saved and checked"; }, function () {
       if (i.kind === "crm") { i.to = v; i.problems = i.problems.filter(function (p) { return p.level !== "fixed"; }); }
@@ -208,7 +209,7 @@
       c.undo = []; A.toast("Not synced: the CRM changed since the review."); return A.render();
     }
     var steps = [], plan = [], key = c.id + "-r" + c.rev, push = function (step, detail, ok) { steps.push({ step: step, ok: ok !== false, detail: detail }); };
-    c.status = "synced"; c.synced = { by: S.user, at: D.today + "T12:00", steps: steps }; S.syncing = c.id;
+    c.status = "synced"; c.synced = { by: S.user, at: D.today + "T12:00", steps: steps }; S.syncing = c.id; A.undoLast = null; A.$("#toast").classList.remove("show");   // nothing from before the sync can be undone past it
     if (S.firstSync) plan.push(function () { push("CRM deal", "429 Too Many Requests: retrying with the same key, " + key + "-deal", false); S.firstSync = false; });
     plan.push(function () { crm.forEach(function (i) { deal.history.push({ field: i.field, from: deal[i.field], to: i.to, by: S.user, at: c.synced.at }); deal[i.field] = i.to; }); push("CRM deal", crm.length ? A.words(crm.length, "field") + " updated" : "no field changes"); });
     plan.push(function () { var wrong = crm.filter(function (i) { return deal[i.field] !== i.to; }); push("Read back", wrong.length ? "mismatch" : "every field matches", !wrong.length); });

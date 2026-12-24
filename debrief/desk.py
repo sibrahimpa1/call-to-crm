@@ -127,7 +127,9 @@ class Desk:
             entry["lines"] = entry["call"]["lines"] = lines          # only the redacted words are kept, so only they are saved
             entry["redacted"] = removed
             seen = dict(call, lines=lines)
-            for it in rules.check_all(seen, extract(call, lines), self.crm.get(call["deal"]), self.rules):
+            found = extract(call, lines)
+            entry["summary"] = found.get("summary") or ""
+            for it in rules.check_all(seen, found, self.crm.get(call["deal"]), self.rules):
                 it["state"] = "proposed"
                 it["decided_by"] = None
                 entry["items"].append(it)
@@ -194,6 +196,8 @@ class Desk:
         role = TEAM[user]["role"]
         if entry["status"] == "synced":
             raise DeskError("This call is already synced.")
+        if accept and (it["state"] == "accepted" or (it["state"] == "awaiting_manager" and role != "manager")):
+            return it                                                # a second click changes nothing
         if accept and rules.blocked(it):
             raise DeskError("Fix the blocking problem first.")
         if not accept:
@@ -246,9 +250,11 @@ class Desk:
         return out
 
     # ------------------------------------------------------------ sync
-    def sync(self, call_id, user, at="2026-11-27T12:00"):
+    def sync(self, call_id, user, at="2026-11-27T12:00", done_at=None):
+        """at: when the values were said, for the CRM history that later calls are compared with. done_at: when the sync ran."""
         e = self.calls[call_id]
         call = e["call"]
+        call_owner = self.crm.get(call["deal"])["owner"]
         if e["status"] != "ready":
             raise DeskError({"review": "Decide every proposal first.", "manager": "Waiting for the manager.", "synced": "Already synced.",
                              "failed": "There is no transcript to sync."}[e["status"]])
@@ -280,15 +286,15 @@ class Desk:
                 made.append(self.tasks.create(i["text"], i["owner"], i["due"], key=f"{i['id']}-r{e['rev']}"))
         steps.append({"step": "Tasks", "ok": True, "detail": f"{len(made)} task{'s' if len(made) != 1 else ''} created"})
         waiting = [i for i in acc if i["kind"] == "action" and i.get("waiting_on")]
-        summary = RECORDED.get(call_id, {}).get("summary", "")
+        summary = e.get("summary") or RECORDED.get(call_id, {}).get("summary", "")
         note = summary + ("\n\nWaiting on the customer:\n" + "\n".join(f"- {rules.name_of(i['waiting_on'])}: {i['text']} (by {i['due']})" for i in waiting) if waiting else "")
         self.crm.add_note(call["deal"], note, key=key + "-note")
         steps.append({"step": "Call note", "ok": True, "detail": "summary" + (f" and {len(waiting)} item{'s' if len(waiting) != 1 else ''} waiting on the customer" if waiting else "")})
         em = next((i for i in acc if i["kind"] == "email"), None)
         if em:
             d = self.mail.save_draft([CONTACTS[c]["email"] for c in em["to"]], em["subject"], em["body"], key=key + "-mail")
-            steps.append({"step": "Email", "ok": True, "detail": f"saved as draft {d['id']} in {TEAM[user]['name'].split()[0]}'s mailbox, not sent"})
+            steps.append({"step": "Email", "ok": True, "detail": f"saved as draft {d['id']} in {TEAM[call_owner]['name'].split()[0]}'s mailbox, not sent"})
         e["status"] = "synced"
-        e["synced"] = {"by": user, "at": at, "steps": steps}
+        e["synced"] = {"by": user, "at": done_at or at, "steps": steps}
         self._note(user, "synced to CRM", call_id)
         return e["synced"]

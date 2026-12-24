@@ -34,7 +34,7 @@
 
   A.views.home = function () {
     var seen = S.calls.filter(function (c) { return A.sees(c.deal, c.id); }), open = seen.filter(function (c) { return A.status(c) === "review"; }).sort(function (a, b) { return A.progress(b).fix - A.progress(a).fix || (a.at < b.at ? -1 : 1); });
-    var f = A.forecast([]), t = f.total, risks = A.risk(), wait = A.waiting(), fix = 0, late = [], money = f.rows.filter(function (r) { return r.crm_amount || r.amount; });
+    var f = A.forecast([]), t = f.total, risks = A.risk(), wait = A.waiting(), fix = 0, late = [], money = f.rows.filter(function (r) { return !r.closed && (r.crm_amount || r.amount); });
     open.forEach(function (c) { fix += A.progress(c).fix; });
     risks.forEach(function (r) { A.deal(r.deal).promises.forEach(function (p) { if (p.ours && (p.state === "broken" || p.state === "overdue")) late.push({ d: r.deal, p: p }); }); });
     late.sort(function (a, b) { return b.p.late - a.p.late; });

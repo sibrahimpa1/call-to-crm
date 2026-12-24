@@ -2,7 +2,7 @@
 (function (A) {
   "use strict";
   var S = A.S, D = A.D, R = A.R, V = A.V, esc = A.esc;
-  var CAT = { commit: "Commit", best: "Best case", pipeline: "Pipeline", omitted: "Leave out", later: "Next quarter" };
+  var CAT = { commit: "Commit", best: "Best case", pipeline: "Pipeline", omitted: "Leave out", later: "Next quarter", won: "Won", lost: "Lost" };
   var CHECK = { price: "Price said", date: "Date in " + D.quarter.name.slice(0, 2), signer: "Signer on a call", yes: "Said yes", promises: "Promises kept", rival: "No rival" };
   var ROLE = { signer: "Signs", sponsor: "Sponsor", evaluator: "Evaluates", user: "Uses it", legal: "Legal" };
   var FACT = { price: "Price", budget: "Their budget", sign_by: "Signing date", sites: "Sites", dso: "Days to collect" };
@@ -41,8 +41,8 @@
   }
   function deck(r) {
     var v = A.deal(r.deal), d = S.crm[r.deal], late = lateOurs(v), met = v.people.filter(function (p) { return p.met; });
-    return '<li><a class="card dealcard" href="#deals/' + r.deal + '"><span class="top">' + A.face(r.company, "sq") + '<span class="two"><b>' + esc(r.company) + "</b><small>" + esc(d.name.split(" · ")[1] || d.name) + "</small></span>" + A.ring(r.score, r.level) + '</span><span class="line"><b class="value">' + (d.amount ? A.money(d.amount) : "No amount") + "</b><small>" + (d.close_date ? "Closes " + A.day(d.close_date) : "No close date") + "</small></span>" + stages(d.stage) + '<span class="line"><small>' + esc(d.stage) + '</small><span class="faces">' + met.slice(0, 3).map(function (p) { return A.face(p.name); }).join("") + "</span></span>" +
-      '<span class="tags">' + A.badge(RISK[r.level], RCLS[r.level]) + (late ? A.badge(late + " late", "bad", "handshake") : "") + (v.gaps.length ? A.badge(A.words(v.gaps.length, "gap"), "warn", "users") : "") + "</span></a></li>";
+    return '<li><a class="card dealcard" href="#deals/' + r.deal + '"><span class="top">' + A.face(r.company, "sq") + '<span class="two"><b>' + esc(r.company) + "</b><small>" + esc(d.name.split(" · ")[1] || d.name) + "</small></span>" + (/^Closed/.test(d.stage) ? "" : A.ring(r.score, r.level)) + '</span><span class="line"><b class="value">' + (d.amount ? A.money(d.amount) : "No amount") + "</b><small>" + (d.close_date ? "Closes " + A.day(d.close_date) : "No close date") + "</small></span>" + stages(d.stage) + '<span class="line"><small>' + esc(d.stage) + '</small><span class="faces">' + met.slice(0, 3).map(function (p) { return A.face(p.name); }).join("") + "</span></span>" +
+      '<span class="tags">' + (/^Closed/.test(d.stage) ? A.badge(esc(d.stage), d.stage === "Closed Won" ? "good" : "") : A.badge(RISK[r.level], RCLS[r.level])) + (late ? A.badge(late + " late", "bad", "handshake") : "") + (v.gaps.length ? A.badge(A.words(v.gaps.length, "gap"), "warn", "users") : "") + "</span></a></li>";
   }
   A.views.deals = function (parts) {
     var risks = A.risk(), id = parts[1], back = ["#deals", "All deals"];
@@ -70,8 +70,8 @@
     var off = f.amount && f.amount !== deal.amount, moved = f.close && f.close !== deal.close_date;
     h += '<div class="grid g4">' + A.kpi("Amount in the CRM", deal.amount ? A.money(deal.amount) : "None", off ? A.badge(A.money(f.amount) + " on the calls", "warn") : "", "a1") +
       A.kpi("Close date", deal.close_date ? A.day(deal.close_date) : "None", moved ? A.badge(A.day(f.close) + " on the calls", "warn") : "", "a2") +
-      A.kpi("Forecast", CAT[(f.manager || {}).call || f.rep], A.badge("Calls: " + CAT[f.backed].toLowerCase(), f.backed === "commit" ? "good" : f.backed === "later" ? "bad" : "warn"), "good", "#forecast") +
-      A.kpi("Risk", RISK[risk.level], A.ring(risk.score, risk.level), RCLS[risk.level] || "good") + "</div>";
+      A.kpi("Forecast", f.closed ? CAT[f.closed] : CAT[(f.manager || {}).call || f.rep], f.closed ? "" : A.badge("Calls: " + CAT[f.backed].toLowerCase(), f.backed === "commit" ? "good" : f.backed === "later" ? "bad" : "warn"), "good", "#forecast") +
+      A.kpi("Risk", f.closed ? "Closed" : RISK[risk.level], f.closed ? "" : A.ring(risk.score, risk.level), RCLS[risk.level] || "good") + "</div>";
     if (!v.calls.length) return h + A.empty("Nothing to read yet", "No call on this deal has a transcript.", "", "mic-off");
     var days = v.calls.map(function (c) { return A.call(c).at; }), ends = v.promises.map(function (p) { return p.due || ""; }).concat([D.today]).sort();
     var a0 = Date.parse(days[0].slice(0, 10)), a1 = Math.max(Date.parse(ends[ends.length - 1]), a0 + 864e5), axis = function (d) { return +(2 + 95 * Math.max(0, Date.parse(d.slice(0, 10)) - a0) / (a1 - a0)).toFixed(2); };
@@ -118,7 +118,7 @@
     return '<div class="fbar"><span>' + label + "</span><b>" + A.money(parts.reduce(function (a, p) { return a + (p[0] === "best" ? 0 : p[1]); }, 0)) + "</b><div>" + parts.map(function (p) { return p[1] ? '<i class="' + p[0] + '" title="' + A.money(p[1]) + '" style="width:' + (100 * p[1] / top).toFixed(2) + '%"></i>' : ""; }).join("") + '<u style="left:' + (100 * D.quarter.target / top).toFixed(2) + '%"></u></div></div>';
   }
   A.views.forecast = function () {
-    var f = A.forecast(S.assume), base = A.forecast([]), t = f.total, top = 1.04 * Math.max(t.target, t.won + t.rep, t.won + t.manager, t.won + t.backed + t.best), boss = A.role() === "Sales manager", now = f.rows.filter(function (r) { return r.in_quarter; }), later = f.rows.filter(function (r) { return !r.in_quarter; });
+    var f = A.forecast(S.assume), base = A.forecast([]), t = f.total, top = 1.04 * Math.max(t.target, t.won + t.rep, t.won + t.manager, t.won + t.backed + t.best), boss = A.role() === "Sales manager", now = f.rows.filter(function (r) { return r.in_quarter; }), later = f.rows.filter(function (r) { return !r.in_quarter && !r.closed; }), closed = f.rows.filter(function (r) { return r.closed; });
     if (!f.rows.length) return A.paint(A.head("Forecast") + A.empty("Nothing to forecast", "Deals you own show up here.", "", "target"));
     var h = A.head("Forecast", esc(D.quarter.name) + ", target " + A.money(t.target)), sure = t.won + t.backed;
     h += '<div class="grid g-side fc"><section class="card fbars" aria-label="Forecast against target">' + bar("Reps commit", [["won", t.won], ["rep", t.rep]], top) + (t.manager !== t.rep ? bar("Manager commits", [["won", t.won], ["rep", t.manager]], top) : "") +
@@ -143,7 +143,7 @@
       return h + (why.length ? '<tr class="why"><td colspan="10">' + why.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</td></tr>" : "");
     };
     var head = "<thead><tr><th scope=\"col\">Deal</th><th scope=\"col\">Rep</th><th scope=\"col\">Manager</th>" + V.CHECKS.map(function (c) { return '<th scope="col" class="ck">' + CHECK[c] + "</th>"; }).join("") + '<th scope="col">Calls support</th></tr></thead>';
-    h += A.card("list-checks", "Evidence by deal", '<div class="scroll"><table class="matrix">' + head + "<tbody>" + (now.map(row).join("") || '<tr><td colspan="10">No deals of yours close this quarter.</td></tr>') + "</tbody>" + (later.length ? '<tbody><tr class="grp"><th colspan="10" scope="colgroup">Not in this quarter</th></tr>' + later.map(row).join("") + "</tbody>" : "") + "</table></div>");
+    h += A.card("list-checks", "Evidence by deal", '<div class="scroll"><table class="matrix">' + head + "<tbody>" + (now.map(row).join("") || '<tr><td colspan="10">No deals of yours close this quarter.</td></tr>') + "</tbody>" + (later.length ? '<tbody><tr class="grp"><th colspan="10" scope="colgroup">Not in this quarter</th></tr>' + later.map(row).join("") + "</tbody>" : "") + (closed.length ? '<tbody><tr class="grp"><th colspan="10" scope="colgroup">Closed</th></tr>' + closed.map(function (r) { return '<tr class="shut"><th scope="row"><a href="#deals/' + r.deal + '">' + esc(r.company) + '</a><span class="sub">' + (r.crm_amount ? A.money(r.crm_amount) : "No amount") + '</span></th><td colspan="9">' + A.badge(CAT[r.closed], r.closed === "won" ? "good" : "bad") + "</td></tr>"; }).join("") + "</tbody>" : "") + "</table></div>");
     A.paint(h, S.mgr ? "#mnote" : null);
   };
   A.acts.assume = function (id, arg) { var k = S.assume.indexOf(arg); if (k >= 0) S.assume.splice(k, 1); else S.assume.push(arg); A.render(); };

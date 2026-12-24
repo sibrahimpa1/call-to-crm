@@ -1,5 +1,5 @@
 /* Debrief in the browser. The Python desk produced every proposal and check in the page; rules.js and
-   deals.js are held equal to Python by a test, and the rest lays it out. State lives in this tab only. */
+   deals.js are held equal to Python by a test, and the rest lays it out. What someone does is kept for this tab, so a reload loses nothing. */
 var App = (function () {
   "use strict";
   var D = JSON.parse(document.getElementById("data").textContent), R = DebriefRules, V = DebriefDeals;
@@ -9,6 +9,21 @@ var App = (function () {
   var MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" "), DOW = "Sun Mon Tue Wed Thu Fri Sat".split(" ");
   var $ = function (s) { return document.querySelector(s); };
   var A = { D: D, R: R, V: V, S: S, $: $, clone: clone };
+
+  /* ---------- kept across a reload, for this build of the page and this tab */
+  var KEEP = ["user", "crm", "calls", "tasks", "drafts", "rules", "gated", "states", "firstSync"], KEY = "debrief:" + D.build;
+  var pick = function () { var o = {}; KEEP.forEach(function (k) { o[k] = S[k]; }); return JSON.stringify(o); }, first = pick();
+  try { Object.assign(S, JSON.parse(sessionStorage.getItem(KEY) || "{}")); } catch (e) { /* storage is off: start fresh */ }
+  A.keep = function () {                     // never half a sync: a reload in the middle goes back to before it
+    if (S.syncing) return;
+    try { sessionStorage.setItem(KEY, pick()); } catch (e) { /* storage is off or full */ }
+  };
+  A.touched = function () { var a = JSON.parse(pick()), b = JSON.parse(first); delete a.user; delete b.user; return JSON.stringify(a) !== JSON.stringify(b); };
+  A.startOver = function () {
+    var was = pick(), who = S.user;
+    Object.assign(S, JSON.parse(first), { user: who, edit: null, open: null, mgr: null, assume: [], pct: null });
+    A.toast("Back to the start", function () { Object.assign(S, JSON.parse(was)); });
+  };
 
   A.esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
   A.money = function (v) { return "$" + Number(v).toLocaleString("en-US"); };
@@ -99,7 +114,10 @@ var App = (function () {
   A.paint = function (html, focus) {
     var v = $("#view"), tops = {}, had = document.activeElement, key = keyOf(had), top = window.scrollY, page = v.dataset.page;
     v.querySelectorAll("[data-scroll]").forEach(function (x) { tops[x.dataset.scroll] = x.scrollTop; });
+    var typed = {}, field = function (x) { var f = x.closest("form"); return (f && f.dataset.id || "") + "#" + x.id; }, FIELDS = "input[id]:not([type=range]),textarea[id],form.edit select[id]";
+    if (page === location.hash) v.querySelectorAll(FIELDS).forEach(function (x) { typed[field(x)] = { v: x.value, a: x === had && x.type !== "number" && x.type !== "date" && x.selectionStart != null ? [x.selectionStart, x.selectionEnd] : null }; });
     v.innerHTML = html;
+    v.querySelectorAll(FIELDS).forEach(function (x) { var t = typed[field(x)]; if (t) { x.value = t.v; if (t.a) x.setSelectionRange(t.a[0], t.a[1]); } });
     v.dataset.page = location.hash;
     v.className = "main " + (S.view === "call" ? "fit" : "");
     window.scrollTo(0, page === v.dataset.page ? top : 0);

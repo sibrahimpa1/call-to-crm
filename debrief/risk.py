@@ -49,7 +49,8 @@ def _days(a, b):
 
 def assess(deal_id, deal, entries, today):
     """deal: the CRM record now; entries: the desk entries of this deal's calls; today: 'YYYY-MM-DD'."""
-    calls = sorted([e for e in entries if not e["call"].get("failed") and e.get("lines")], key=lambda e: e["call"]["at"])
+    closed = deal.get("stage") in ("Closed Won", "Closed Lost")        # nothing left to slip
+    calls = [] if closed else sorted([e for e in entries if not e["call"].get("failed") and e.get("lines")], key=lambda e: e["call"]["at"])
     sig = []
 
     def add(kind, text, ev=None, weight=None):
