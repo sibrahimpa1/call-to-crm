@@ -14,7 +14,7 @@ from .rules import GATED
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-SCRIPTS = ("rules.js", "deals.js", "core.js", "calls.js", "pipeline.js", "settings.js", "app.js")
+SCRIPTS = ("rules.js", "deals.js", "core.js", "icons.js", "home.js", "player.js", "calls.js", "pipeline.js", "settings.js", "app.js")
 
 
 def seeded():
@@ -79,8 +79,10 @@ def build(out=ROOT / "site" / "index.html"):
     assert "</script" not in js.lower()
     digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
     csp = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'sha256-" + digest
-           + "'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">")
-    for key, val in (("<!--CSP-->", csp), ("/*CSS*/", (WEB / "style.css").read_text()), ("/*JS*/", js), ("/*DATA*/", data)):
+           + "'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'\">")
+    font = base64.b64encode((WEB / "fonts" / "plus-jakarta-sans-latin-wght-normal.woff2").read_bytes()).decode()
+    css = (WEB / "style.css").read_text().replace("fonts/plus-jakarta-sans-latin-wght-normal.woff2", "data:font/woff2;base64," + font)
+    for key, val in (("<!--CSP-->", csp), ("/*CSS*/", css), ("/*JS*/", js), ("/*DATA*/", data)):
         html = html.replace(key, val)
     assert not re.search(r"<script[^>]+src=|<link[^>]+href=\"http", html), "the demo page must be self-contained"
     Path(out).parent.mkdir(exist_ok=True)

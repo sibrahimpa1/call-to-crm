@@ -6,29 +6,30 @@
 <!--CSP-->
 <title>Debrief</title>
 <meta name="description" content="Review what a sales call changes in the CRM, next to the line that backs it.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23cf3a2e'/%3E%3Cpath d='M11 17v6M16 12v16M21 16v8M26 10v20M31 17v6' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>/*CSS*/</style>
 </head>
 <body>
 <a class="skip" href="#view">Skip to content</a>
-<main id="view" tabindex="-1"></main>
-<footer id="deck">
-  <div id="tape" hidden></div>
-  <div class="bar">
-    <a class="logo" href="#calls"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 7v4M7 4v7M11 6v5M15 3v8M19 7v4" stroke="#ff8a5f"/><path d="M3 13v3M7 13v2M11 13v6M15 13v3M19 13v4" stroke="#4cc3ba"/></svg>Debrief</a>
-    <nav id="nav" aria-label="Main">
-      <a href="#calls" data-v="calls">Calls</a>
-      <a href="#deals" data-v="deals">Deals</a>
-      <a href="#forecast" data-v="forecast">Forecast</a>
-      <a href="#approvals" data-v="approvals">Approvals<span id="apcount"></span></a>
-      <a href="#ask" data-v="ask">Search</a>
-      <a href="#settings" data-v="settings">Settings</a>
+<div class="app">
+  <aside class="side">
+    <a class="logo" href="#home" aria-label="Debrief, overview"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/></svg></span><b>Debrief</b></a>
+    <a class="find" href="#ask" data-v="ask"><span id="i-find"></span><span class="t">Search calls</span><kbd>⌘K</kbd></a>
+    <nav id="nav" class="nav" aria-label="Main">
+      <a href="#home" data-v="home" data-i="layout-dashboard">Overview</a>
+      <a href="#calls" data-v="calls" data-i="phone-call">Calls</a>
+      <a href="#deals" data-v="deals" data-i="handshake">Deals</a>
+      <a href="#forecast" data-v="forecast" data-i="target">Forecast</a>
+      <a href="#approvals" data-v="approvals" data-i="stamp">Approvals</a>
+      <a href="#settings" data-v="settings" data-i="settings">Settings</a>
     </nav>
-    <div class="meta">
-      <label for="as">Signed in as</label><select id="as"></select>
+    <div class="foot-side">
       <a href="https://github.com/sibrahimpa1/call-to-crm">Demo data</a>
+      <label class="me"><span class="hide">Signed in as</span><span id="me"></span><select id="as" aria-label="Signed in as"></select></label>
     </div>
-  </div>
-</footer>
+  </aside>
+  <main id="view" class="main" tabindex="-1"></main>
+</div>
 <div id="toast" role="status"></div>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>/*JS*/</script>

@@ -4,7 +4,7 @@ var App = (function () {
   "use strict";
   var D = JSON.parse(document.getElementById("data").textContent), R = DebriefRules, V = DebriefDeals;
   var clone = function (x) { return JSON.parse(JSON.stringify(x)); };
-  var S = { user: "maya", view: "calls", call: null, focus: null, line: null, edit: null, open: null, side: "decisions", crm: clone(D.crm), calls: clone(D.calls), tasks: clone(D.tasks),
+  var S = { user: "maya", view: "home", call: null, focus: null, line: null, edit: null, open: null, side: "decisions", list: "all", crm: clone(D.crm), calls: clone(D.calls), tasks: clone(D.tasks),
             drafts: clone(D.drafts), rules: clone(D.rules), gated: clone(D.gated), states: clone(D.states), assume: [], mgr: null, pct: null, firstSync: true, syncing: null };
   var MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" "), DOW = "Sun Mon Tue Wed Thu Fri Sat".split(" ");
   var $ = function (s) { return document.querySelector(s); };
@@ -62,8 +62,8 @@ var App = (function () {
   A.text = function (t) { return A.esc(t).replace(/\[(phone|card|email|iban|id)\]/g, '<span class="gone">$1 removed</span>'); };
   A.btn = function (label, act, o) {
     o = o || {};
-    return '<button type="button" class="btn ' + (o.cls || "") + '" data-act="' + act + '"' + (o.id ? ' data-id="' + A.esc(o.id) + '"' : "") + (o.arg != null ? ' data-arg="' + A.esc(o.arg) + '"' : "") +
-      (o.off ? " disabled" : "") + (o.title ? ' title="' + A.esc(o.title) + '"' : "") + (o.aria ? ' aria-label="' + A.esc(o.aria) + '"' : "") + (o.pressed != null ? ' aria-pressed="' + o.pressed + '"' : "") + ">" + label + "</button>";
+    return '<button type="button" class="' + (o.bare ? "" : "btn ") + (o.cls || "") + '" data-act="' + act + '"' + (o.id ? ' data-id="' + A.esc(o.id) + '"' : "") + (o.arg != null ? ' data-arg="' + A.esc(o.arg) + '"' : "") +
+      (o.off ? " disabled" : "") + (o.title ? ' title="' + A.esc(o.title) + '"' : "") + (o.aria ? ' aria-label="' + A.esc(o.aria) + '"' : "") + (o.pressed != null ? ' aria-pressed="' + o.pressed + '"' : "") + ">" + (o.icon ? A.icon(o.icon) : "") + label + "</button>";
   };
   A.options = function (list, cur, names) { return list.map(function (x) { return '<option value="' + A.esc(x) + '"' + (x === (cur || "") ? " selected" : "") + ">" + A.esc((names || {})[x] || x) + "</option>"; }).join(""); };
   A.at = function (ev, label) {              // a link to the line that says so
@@ -71,7 +71,19 @@ var App = (function () {
     var c = A.call(ev.call), l = c.lines[ev.line];
     return '<a class="src" href="#call/' + ev.call + "/L" + ev.line + '" title="' + A.esc(A.first(l.who) + ": " + l.text) + '">' + (label || A.esc(A.first(l.who)) + ", " + A.day(c.at) + " at " + A.mmss(l.t)) + "</a>";
   };
-  A.empty = function (head, text, extra) { return '<div class="empty"><h2>' + head + "</h2>" + (text ? "<p>" + text + "</p>" : "") + (extra || "") + "</div>"; };
+  A.initials = function (n) { return n.replace(/^Dr\.? /, "").split(/\s+/).slice(0, 2).map(function (x) { return x.charAt(0); }).join("").toUpperCase(); };
+  A.face = function (name, cls) { return '<span class="avatar ' + (cls || "") + '" aria-hidden="true">' + A.esc(A.initials(name)) + "</span>"; };
+  A.badge = function (text, cls, icon) { return '<span class="badge ' + (cls || "") + '">' + (icon ? A.icon(icon) : "") + text + "</span>"; };
+  A.chip = function (icon, text) { return '<h2 class="chip"><span class="ico">' + A.icon(icon) + "</span>" + text + "</h2>"; };
+  A.card = function (icon, title, body, end, cls) { return '<section class="card flush ' + (cls || "") + '"><div class="card-head">' + A.chip(icon, title) + (end ? '<div class="end">' + end + "</div>" : "") + "</div>" + body + "</section>"; };
+  A.head = function (title, sub, end, back) {
+    return '<header class="head">' + (back ? '<a class="btn icon" href="' + back[0] + '" aria-label="' + back[1] + '">' + A.icon("arrow-left") + "</a>" : "") + '<div class="grow"><h1 id="h" tabindex="-1">' + title + "</h1>" + (sub ? "<p>" + sub + "</p>" : "") + "</div>" + (end || "") + "</header>";
+  };
+  A.kpi = function (label, value, badge, color, href) {
+    var t = href ? "a" : "div";
+    return "<" + t + (href ? ' href="' + href + '"' : "") + ' class="card kpi"><span class="label"><i class="dot" style="--c:var(--' + (color || "a1") + ')"></i>' + label + '</span><span class="line"><b class="value">' + value + "</b>" + (badge || "") + "</span></" + t + ">";
+  };
+  A.empty = function (head, text, extra, icon) { return '<div class="card empty"><span class="tile">' + A.icon(icon || "circle-check") + "</span><h2>" + head + "</h2>" + (text ? "<p>" + text + "</p>" : "") + (extra || "") + "</div>"; };
   A.table = function (head, rows, cls) {
     return '<div class="scroll" tabindex="0" role="region" aria-label="' + A.esc(head[0]) + ' table"><table class="' + (cls || "") + '"><thead><tr>' + head.map(function (h) { return "<th scope=\"col\">" + h + "</th>"; }).join("") + "</tr></thead><tbody>" +
       rows.map(function (r) { return "<tr>" + r.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>";
@@ -85,11 +97,12 @@ var App = (function () {
     return k || null;
   }
   A.paint = function (html, focus) {
-    var v = $("#view"), tops = {}, had = document.activeElement, key = keyOf(had), top = v.scrollTop, page = v.dataset.page;
+    var v = $("#view"), tops = {}, had = document.activeElement, key = keyOf(had), top = window.scrollY, page = v.dataset.page;
     v.querySelectorAll("[data-scroll]").forEach(function (x) { tops[x.dataset.scroll] = x.scrollTop; });
     v.innerHTML = html;
-    v.dataset.page = S.view + "/" + (S.call || "");
-    v.scrollTop = page === v.dataset.page ? top : 0;
+    v.dataset.page = location.hash;
+    v.className = "main " + (S.view === "call" ? "fit" : "");
+    window.scrollTo(0, page === v.dataset.page ? top : 0);
     v.querySelectorAll("[data-scroll]").forEach(function (x) { if (tops[x.dataset.scroll]) x.scrollTop = tops[x.dataset.scroll]; });
     var el = (focus && v.querySelector(focus)) || (key && v.querySelector(key)) || (key && S.view === "call" && S.focus && v.querySelector('[data-item="' + S.focus + '"]'));
     if (el) el.focus({ preventScroll: true });

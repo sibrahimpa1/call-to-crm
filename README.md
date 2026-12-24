@@ -4,11 +4,11 @@ Debrief turns a recorded sales call into CRM changes, tasks and a follow-up draf
 
 **[Open the demo](https://sibrahimpa1.github.io/call-to-crm/)**. The seller, the customers and the calls are made up, and the model outputs are samples, not live Claude answers.
 
-![Reviewing a call: the transcript with quoted lines marked, the proposals beside it and the call's timeline below](docs/screenshots/review.png)
+![Reviewing a call: the player and the transcript with quoted lines marked, the CRM changes beside them](docs/screenshots/review.png)
 
 ## What it does
 
-- **Reviews a call next to its evidence.** Every proposal quotes the call. Click it and the transcript and timeline move to that moment. A quote that isn't in the call, an amount nobody said, a vague date or a skipped stage blocks the proposal.
+- **Reviews a call next to its evidence.** Every proposal quotes the call. Click it and the player and transcript move to that moment. A quote that isn't in the call, an amount nobody said, a vague date or a skipped stage blocks the proposal.
 - **Follows promises across calls.** Each promise either side made is kept, asked for again, moved, overdue or open, with the later line that settled it. Prices, dates and budgets that changed between calls are shown with both quotes.
 - **Maps the buying group.** Who signs, who sponsors, who has only been named, and whom to ask for an introduction. A gap becomes one task.
 - **Compares the forecast with the calls.** Six checks per deal sit next to the rep's and the manager's own call. Try a failing check as passed to see what it would change; nothing is saved.
@@ -17,6 +17,8 @@ Debrief turns a recorded sales call into CRM changes, tasks and a follow-up draf
 ![A deal across its calls: promises on a timeline, changed facts and the buying group](docs/screenshots/deals.png)
 
 ![The quarter as the reps call it and as the calls support it](docs/screenshots/forecast.png)
+
+![Overview: what the CRM says against what the calls say, and what needs a person](docs/screenshots/overview.png)
 
 ## Run it
 
