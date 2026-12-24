@@ -31,6 +31,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from . import brief as BRIEF
 from . import crms, deals, past, risk
 from . import search as SEARCH
 from . import sources as SRC
@@ -741,6 +742,15 @@ class Service:
         crm = self.desk.crm.get(deal)
         return dict(self._view(deal, state), crm=crm, version=version,
                     forecast=deals.row(deal, crm, self.desk.entries(deal), state, self.today(), past.QUARTER["end"]))
+
+    @atomic
+    def brief(self, who, deal):
+        """What to bring to the next call. Seen by whoever can read the deal; it changes nothing."""
+        self._need(who, "read", f"deal:{deal}")
+        if deal not in DEALS or not self._sees(who, deal):
+            raise KeyError(deal)
+        b = BRIEF.brief(deal, self.desk.crm.get(deal), self.desk.entries(deal), self._state(deal)[0], self.today())
+        return dict(b, text=BRIEF.text(b, self.today()))
 
     @atomic
     def forecast(self, who, assume=()):

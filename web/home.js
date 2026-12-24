@@ -52,7 +52,7 @@
     var list = [];
     if (A.can("call.approve_big")) wait.forEach(function (x) { list.push(todo("stamp", "warn", esc(S.crm[x.c.deal].company) + ": " + A.FIELD[x.i.field].toLowerCase(), "Sent by " + esc(A.first(x.i.decided_by)), "#approvals", "Approve")); });
     seen.filter(function (c) { return A.status(c) === "ready" && A.mine(c.deal, "call.sync"); }).forEach(function (c) { list.push(todo("refresh-cw", "good", esc(c.title), "Every proposal is decided", "#call/" + c.id, "Sync")); });
-    late.slice(0, 3).forEach(function (x) { list.push(todo("handshake", "bad", esc(x.p.text), esc(S.crm[x.d].company) + (x.p.late ? ", " + A.words(x.p.late, "day") + " late" : ""), "#deals/" + x.d, "Open")); });
+    late.slice(0, 3).forEach(function (x) { list.push(todo("handshake", "bad", esc(x.p.text), esc(S.crm[x.d].company) + (x.p.late ? ", " + A.words(x.p.late, "day") + " late" : ""), "#deals/" + x.d + "/brief", "Prep")); });
     open.filter(function (c) { return A.mine(c.deal, "call.review"); }).forEach(function (c) { var p = A.progress(c); list.push(todo("phone-call", "", esc(c.title), A.words(p.open, "proposal") + (p.fix ? ", " + p.fix + " to fix" : ""), "#call/" + c.id, "Review")); });
     h += '<div class="grid g-half">' + A.card("list-checks", "Needs you", list.length ? '<ul class="list">' + list.slice(0, 5).join("") + "</ul>" : '<p class="none">Nothing is waiting for ' + esc(A.first(S.user)) + ".</p>", "") +
       A.card("triangle-alert", "Risk", '<ul class="list">' + risks.filter(function (r) { return r.signals.length; }).slice(0, 5).map(function (r) {

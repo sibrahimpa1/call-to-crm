@@ -222,6 +222,6 @@ var DebriefRules = (function () {
   }
 
   function blocked(item) { return item.problems.some(function (p) { return p.level === "block" || p.level === "conflict"; }); }
-  return { money: money, checkCrm: checkCrm, checkEmail: checkEmail, saysYes: saysYes, blocked: blocked, nameOf: nameOf, search: search, assess: assess };
+  return { money: money, checkCrm: checkCrm, checkEmail: checkEmail, saysYes: saysYes, HEDGE: HEDGE, COMPETITOR_SAID: COMPETITOR_SAID, blocked: blocked, nameOf: nameOf, search: search, assess: assess };
 })();
 if (typeof module !== "undefined") module.exports = DebriefRules;

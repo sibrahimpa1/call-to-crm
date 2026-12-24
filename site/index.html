@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-URPc6XURzao8LG7KuzLNDzMJzYlGPrkWjBQyLS8baG0='; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xSXhI6+xhFzArOvev7K4HNHDP8+JbScmQa11ah6xtsk='; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Debrief</title>
 <meta name="description" content="Review what a sales call changes in the CRM, next to the line that backs it.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23cf3a2e'/%3E%3Cpath d='M11 17v6M16 12v16M21 16v8M26 10v20M31 17v6' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -178,6 +178,13 @@ mark{color:inherit;background:linear-gradient(transparent 58%,#fecdbd 58%);box-d
 .people+.group,.gaps{padding-left:20px;padding-right:20px}.gaps{padding:0 14px 14px;display:grid;gap:8px}.gaps li{border:1px dashed #c2410c4d;border-radius:14px;padding:11px 14px;justify-content:space-between}.gaps .src{display:block}
 .signals li{display:flex;gap:12px;padding:13px 20px;border-bottom:1px solid var(--line)}.signals li:last-child{border:0}.signals p{font-size:13px;color:var(--muted);margin:2px 0}.signals b{font-weight:550}.w{min-width:36px;height:26px;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:600;background:var(--bad-soft);color:var(--bad)}
 
+/* the next call */
+.g-prep{grid-template-columns:minmax(0,1fr) 350px}.opener{display:grid;justify-items:start;gap:8px;padding:26px 28px}.opener h2{font-size:24px;letter-spacing:-.025em;max-width:30ch}.opener .btn{margin-top:12px}
+.about{display:grid;gap:16px;align-content:center}.about .who{display:grid;gap:8px;margin-top:8px}.about .who li{display:flex;align-items:center;gap:10px}.about .label{margin-bottom:4px}
+.agenda{display:grid;gap:0;position:relative}.agenda>.card{display:grid;grid-template-columns:230px minmax(0,1fr);gap:8px 24px;padding:8px 24px;border-radius:0;border-bottom-width:0;box-shadow:none}.agenda>.card:first-child{border-radius:var(--r) var(--r) 0 0}.agenda>.card:last-child{border-bottom-width:1px;border-radius:0 0 var(--r) var(--r);box-shadow:var(--shadow)}.agenda>.card:only-child{border-radius:var(--r)}
+.step-h{display:flex;gap:12px;align-items:center;align-self:start;min-height:64px}.num{width:32px;height:32px;border-radius:99px;display:grid;place-items:center;background:var(--brand);color:#fff;font-size:14px;font-weight:650;flex:none}
+.agenda ul li{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 0;border-bottom:1px solid var(--line)}.agenda ul li:last-child{border:0}.agenda .two{flex:1}.agenda .src{white-space:nowrap}
+
 /* forecast */
 .fbars{display:grid;gap:18px;align-content:center}.fbar{display:grid;grid-template-columns:1fr auto;gap:7px}.fbar>b{font-size:18px;letter-spacing:-.02em}.fbar>span{align-self:end;color:var(--muted)}.fbar>div{grid-column:1/-1;position:relative;display:flex;gap:3px;height:30px;border-radius:10px;background:#1a14160d}
 .fbar i{border-radius:9px;min-width:4px}.fbar .won{background:#cfc4c1}.fbar .rep{background:#6d5f61}.fbar .backed{background:linear-gradient(90deg,#e2562f,var(--a2))}.fbar .best{background:#fbc3b5}.fbar u{position:absolute;top:-5px;bottom:-5px;width:2px;border-radius:2px;background:var(--ink)}
@@ -216,7 +223,8 @@ details{border:1px solid var(--line);border-radius:var(--r2);padding:11px 14px}s
   .tabs{display:inline-flex;justify-self:stretch}.tabs button{flex:1;justify-content:center}.on-decisions .tx-card,.on-transcript .dec{display:none}.tx,.scrolls{overflow:visible}.dec,.tx-card{overflow:visible}.foot{position:sticky;bottom:0;border-radius:0 0 var(--r) var(--r);z-index:2}
   .cap{visibility:visible}
 }
-@media (max-width:900px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:1160px){.g-prep{grid-template-columns:minmax(0,1fr) 300px}.agenda>.card{grid-template-columns:180px minmax(0,1fr)}}
+@media (max-width:900px){.g-prep{grid-template-columns:minmax(0,1fr)}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
   .matrix thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.matrix,.matrix tbody{display:block}.matrix tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 14px;padding:18px 20px;border-bottom:1px solid var(--line)}.matrix th,.matrix td{display:block;border:0!important;padding:0!important;text-align:left!important;width:auto!important}.matrix td{grid-column:span 3}.matrix td.ck{grid-column:span 2}.matrix td:not(.ck):last-child{grid-column:1/-1}
   .matrix tbody th,.why td,.grp th{grid-column:1/-1}.matrix td[data-l]::before{content:attr(data-l);display:block;font-size:12px;color:var(--muted);margin-bottom:5px}.matrix tr:has(+.why){border:0;padding-bottom:12px}.matrix .why{padding-top:0}.matrix .shut td{grid-column:1/-1}.matrix select{width:100%}.grp{background:var(--well);padding:12px 20px!important}
 }
@@ -233,6 +241,7 @@ details{border:1px solid var(--line);border-radius:var(--r2);padding:11px 14px}s
   .flush>.card-head{padding:13px 16px}.list>li:not(:has(>a:only-child)),.list>li>a:only-child{padding:12px 16px}.pad{padding:16px}
   .facts li{flex-wrap:wrap;gap:8px 12px;padding:12px 16px}.facts li>b{flex:1}.path{width:100%}.signals li,.people li,.hits a,.msgs li{padding-left:16px;padding-right:16px}
   .ask{grid-template-columns:repeat(2,minmax(0,1fr))}.ask .btn{grid-column:1/-1}.flow{grid-template-columns:repeat(2,minmax(0,1fr))}.chart{height:210px;grid-template-columns:34px minmax(0,1fr)}
+  .agenda>.card:not(.flush){grid-template-columns:minmax(0,1fr);gap:0;padding:8px 16px}.step-h{min-height:52px}.agenda ul li{flex-wrap:wrap;gap:4px 12px}.agenda .two{flex:1 1 calc(100% - 48px)}.agenda .src{margin-left:48px}.opener h2{font-size:20px}.head>.row{width:100%}.head>.row .btn,.head>.btn.primary{flex:1}
   .player{padding:14px 16px 10px!important}.cap{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:12px;line-height:1.4;padding:0 6px}.foot{bottom:84px}.foot .btn{flex:1 1 auto}.foot .done{flex-basis:100%}
   .scrolls{padding:4px 12px 16px}.item{padding:12px;grid-template-columns:32px minmax(0,1fr);gap:10px}.item .tile{width:32px;height:32px}.item .btn.sm{padding:0 9px;gap:5px}.item .row{gap:6px}.item.shut{grid-template-columns:32px minmax(0,1fr) auto}
   .matrix tr{padding:16px}.big{font-size:25px}.btn.sm{min-height:38px}.ref{min-height:32px}.lines .t{padding:5px 8px}
@@ -240,6 +249,7 @@ details{border:1px solid var(--line);border-radius:var(--r2);padding:11px 14px}s
 }
 @media (max-width:420px){.g4 .kpi .badge{font-size:12px;padding:2px 8px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media print{body{background:#fff}.side,.noprint,.head>.btn,#toast,.opener .btn{display:none!important}.app{display:block}.main{padding:0;max-width:none}.card{box-shadow:none!important;break-inside:avoid}.hero{background:none;color:var(--ink);border:1px solid var(--line)}.hero .badge{background:#1a14160d;color:var(--ink)}.num{background:none;color:var(--ink);border:1px solid var(--line2)}}
 </style>
 </head>
 <body>
@@ -490,7 +500,7 @@ var DebriefRules = (function () {
   }
 
   function blocked(item) { return item.problems.some(function (p) { return p.level === "block" || p.level === "conflict"; }); }
-  return { money: money, checkCrm: checkCrm, checkEmail: checkEmail, saysYes: saysYes, blocked: blocked, nameOf: nameOf, search: search, assess: assess };
+  return { money: money, checkCrm: checkCrm, checkEmail: checkEmail, saysYes: saysYes, HEDGE: HEDGE, COMPETITOR_SAID: COMPETITOR_SAID, blocked: blocked, nameOf: nameOf, search: search, assess: assess };
 })();
 if (typeof module !== "undefined") module.exports = DebriefRules;
 
@@ -659,9 +669,82 @@ var DebriefDeals = (function () {
       .sort(function (a, b) { return a.missing.length - b.missing.length || b.amount - a.amount || cmp(a.deal, b.deal); });
     return { quarter: quarter.id, rows: rows, total: total, moves: moves };
   }
-  return { view: view, gapTask: gapTask, forecast: forecast, ROLES: ROLES, CHECKS: CHECKS };
+  return { usable: usable, days: days, CLOSED: CLOSED, view: view, gapTask: gapTask, forecast: forecast, ROLES: ROLES, CHECKS: CHECKS };
 })();
 if (typeof module !== "undefined") module.exports = DebriefDeals;
+
+/* Browser copy of debrief/brief.py, what to bring to the next call. tests/test_parity.py runs both on the
+   same cases and requires the same result. */
+var DebriefBrief = (function () {
+  "use strict";
+  var node = typeof module !== "undefined", V = node ? require("./deals.js") : DebriefDeals, R = node ? require("./rules.js") : DebriefRules;
+  var MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  var SECTIONS = [["answer", "Answer first"], ["owe", "Deliver"], ["chase", "Ask them for"], ["confirm", "Confirm"], ["rival", "Be ready for"], ["meet", "Get in the room"], ["close", "Ask for the decision"]];
+  function day(iso, today) { var p = iso.slice(0, 10).split("-"); return MONTHS[p[1] - 1] + " " + +p[2] + (p[0] === today.slice(0, 4) ? "" : ", " + p[0]); }
+  function money(v) { return "$" + Number(v).toLocaleString("en-US"); }
+  function putOff(e, team) {
+    var out = [];
+    e.lines.forEach(function (ln, i) {
+      var asked = (ln.text.match(/[^.!?]+[.!?]?/g) || []).filter(function (s) { return /\?$/.test(s); });
+      if (team[ln.who] || !asked.length) return;
+      var reply = e.lines.slice(i + 1).filter(function (x) { return team[x.who]; })[0];
+      if (!reply || R.HEDGE.test(reply.text.replace(/’/g, "'"))) out.push({ line: i, who: ln.who, text: asked[asked.length - 1].trim() });
+    });
+    return out;
+  }
+  function brief(id, deal, entries, state, today, D) {
+    var v = V.view(id, deal, entries, state, today, D), used = V.usable(entries), points = [], last = used[used.length - 1];
+    var first = function (w) { return (D.team[w] || D.contacts[w] || { name: w }).name.split(" ")[0]; };
+    var out = { deal: id, company: deal.company, last: null, "with": [], points: points };
+    if (last) {
+      out.last = { call: last.call.id, title: last.call.title, at: last.call.at, days: V.days(last.call.at, today) };
+      out["with"] = Object.keys(last.call.speakers).filter(function (w) { return !D.team[w]; }).map(function (w) { return last.call.speakers[w]; });
+    }
+    if (V.CLOSED[deal.stage] || !last) return out;
+    var add = function (kind, text, note, ev) { points.push({ kind: kind, text: text, note: note || "", evidence: ev || null }); };
+    putOff(last, D.team).forEach(function (q) { add("answer", q.text, first(q.who) + " asked, and we said we'd check.", { call: last.call.id, line: q.line }); });
+    var rank = { broken: 0, overdue: 1, open: 2 }, seen = {}, cmp = function (a, b) { return a < b ? -1 : a > b ? 1 : 0; };
+    v.promises.filter(function (p) { return rank[p.state] != null; }).sort(function (a, b) { return rank[a.state] - rank[b.state] || cmp(a.due || "9", b.due || "9") || cmp(a.id, b.id); }).forEach(function (p) {
+      if (seen[p.ours + p.text]) return;
+      seen[p.ours + p.text] = 1;
+      var note = p.state === "broken" ? (p.ours && p.evidence ? "They asked again." : "Not kept.") : p.state === "overdue" ? p.late + " day" + (p.late !== 1 ? "s" : "") + " late." : p.due ? "Due " + day(p.due, today) + "." : "No date given.";
+      add(p.ours ? "owe" : "chase", p.text, (p.ours ? "" : first(p.by) + " promised. ") + note, p.evidence || { call: p.call, line: p.line });
+    });
+    var now = {}; v.facts.forEach(function (f) { now[f.key] = f.values[f.values.length - 1]; });
+    var price = now.price, sign = now.sign_by;
+    if (price && price.value !== deal.amount) add("confirm", "The price, " + money(price.value), deal.amount ? "The CRM says " + money(deal.amount) + "." : "The CRM has no amount.", { call: price.call, line: price.line });
+    if (sign && sign.value !== deal.close_date) add("confirm", "Signing by " + day(sign.value, today), deal.close_date ? "The CRM says " + day(deal.close_date, today) + "." : "The CRM has no close date.", { call: sign.call, line: sign.line });
+    var names = {}, rival = null, yes = false;
+    if (deal.competitor) names[deal.competitor] = 1;
+    used.forEach(function (e) { e.items.forEach(function (i) { if (i.kind === "crm" && i.field === "competitor" && i.state !== "rejected" && !i.problems.length && i.to) names[i.to] = 1; }); });
+    names = Object.keys(names).sort();
+    used.forEach(function (e) {
+      yes = false;
+      e.lines.forEach(function (ln, i) {
+        if (D.team[ln.who]) return;
+        yes = yes || R.saysYes(ln.text);
+        var named = names.filter(function (n) { return ln.text.toLowerCase().indexOf(n.toLowerCase()) >= 0; })[0];
+        if (named || R.COMPETITOR_SAID.test(ln.text)) rival = { call: e.call.id, line: i, text: ln.text, name: named || "Another vendor" };
+      });
+    });
+    if (rival) add("rival", rival.name, "“" + rival.text + "”", { call: rival.call, line: rival.line });
+    v.gaps.forEach(function (g) { add("meet", V.gapTask(g, deal.company, D.contacts), "", g.evidence); });
+    if ((deal.stage === "Proposal" || deal.stage === "Negotiation") && !yes) add("close", "Ask whether they are ready to sign", "Nobody on their side said yes on the last call.");
+    var order = SECTIONS.map(function (s) { return s[0]; });
+    points.sort(function (a, b) { return order.indexOf(a.kind) - order.indexOf(b.kind); });
+    return out;
+  }
+  function text(b, today) {
+    var out = [b.company + ": next call"].concat(b.last ? ["Last call " + day(b.last.at, today) + ": " + b.last.title] : []);
+    SECTIONS.forEach(function (s) {
+      var ps = b.points.filter(function (p) { return p.kind === s[0]; });
+      if (ps.length) out = out.concat(["", s[1]], ps.map(function (p) { return "- " + p.text + (p.note ? " (" + p.note.replace(/\.+$/, "") + ")" : ""); }));
+    });
+    return out.join("\n") + "\n";
+  }
+  return { brief: brief, text: text, SECTIONS: SECTIONS };
+})();
+if (typeof module !== "undefined") module.exports = DebriefBrief;
 
 /* Debrief in the browser. The Python desk produced every proposal and check in the page; rules.js and
    deals.js are held equal to Python by a test, and the rest lays it out. What someone does is kept for this tab, so a reload loses nothing. */
@@ -934,7 +1017,7 @@ var App = (function () {
     var list = [];
     if (A.can("call.approve_big")) wait.forEach(function (x) { list.push(todo("stamp", "warn", esc(S.crm[x.c.deal].company) + ": " + A.FIELD[x.i.field].toLowerCase(), "Sent by " + esc(A.first(x.i.decided_by)), "#approvals", "Approve")); });
     seen.filter(function (c) { return A.status(c) === "ready" && A.mine(c.deal, "call.sync"); }).forEach(function (c) { list.push(todo("refresh-cw", "good", esc(c.title), "Every proposal is decided", "#call/" + c.id, "Sync")); });
-    late.slice(0, 3).forEach(function (x) { list.push(todo("handshake", "bad", esc(x.p.text), esc(S.crm[x.d].company) + (x.p.late ? ", " + A.words(x.p.late, "day") + " late" : ""), "#deals/" + x.d, "Open")); });
+    late.slice(0, 3).forEach(function (x) { list.push(todo("handshake", "bad", esc(x.p.text), esc(S.crm[x.d].company) + (x.p.late ? ", " + A.words(x.p.late, "day") + " late" : ""), "#deals/" + x.d + "/brief", "Prep")); });
     open.filter(function (c) { return A.mine(c.deal, "call.review"); }).forEach(function (c) { var p = A.progress(c); list.push(todo("phone-call", "", esc(c.title), A.words(p.open, "proposal") + (p.fix ? ", " + p.fix + " to fix" : ""), "#call/" + c.id, "Review")); });
     h += '<div class="grid g-half">' + A.card("list-checks", "Needs you", list.length ? '<ul class="list">' + list.slice(0, 5).join("") + "</ul>" : '<p class="none">Nothing is waiting for ' + esc(A.first(S.user)) + ".</p>", "") +
       A.card("triangle-alert", "Risk", '<ul class="list">' + risks.filter(function (r) { return r.signals.length; }).slice(0, 5).map(function (r) {
@@ -1357,6 +1440,7 @@ var App = (function () {
     var seg = '<nav class="seg" aria-label="Deals"><a href="#deals"' + (id ? "" : ' aria-current="page"') + '>Deals <small>' + risks.length + '</small></a><a href="#deals/promises"' + (id === "promises" ? ' aria-current="page"' : "") + ">Open promises</a></nav>";
     if (!risks.length) return A.paint(A.head("Deals") + A.empty("No deals to show", "Deals you own, or whose calls you were on, show up here.", "", "handshake"));
     if (!id) return A.paint(A.head("Deals", "", seg) + '<ul class="grid g3">' + risks.map(deck).join("") + "</ul>");
+    if (id !== "promises" && parts[2] === "brief") return A.brief(id, risks);
     if (id === "promises") return A.paint(A.head("Deals", "", seg) + allPromises(risks));
     var r = risks.filter(function (x) { return x.deal === id; })[0];
     A.paint(r ? dealView(id, r, back) : A.head("Deal", "", "", back) + A.empty("This deal isn't available", "It doesn't exist, or " + esc(A.first(S.user)) + " can't open it.", '<a class="btn primary" href="#deals">All deals</a>', "lock"));
@@ -1374,7 +1458,7 @@ var App = (function () {
   }
   function dealView(id, risk, back) {
     var v = A.deal(id), deal = S.crm[id], may = A.mine(id, "deal.edit"), f = A.forecast([]).rows.filter(function (r) { return r.deal === id; })[0], late = lateOurs(v);
-    var h = A.head(esc(deal.name), esc(A.name(deal.owner)) + ", " + esc(deal.stage), stages(deal.stage), back);
+    var h = A.head(esc(deal.name), esc(A.name(deal.owner)) + ", " + esc(deal.stage), stages(deal.stage) + (v.calls.length && !f.closed ? '<a class="btn primary" href="#deals/' + id + '/brief">' + A.icon("list-checks") + "Prep the next call</a>" : ""), back);
     var off = f.amount && f.amount !== deal.amount, moved = f.close && f.close !== deal.close_date;
     h += '<div class="grid g4">' + A.kpi("Amount in the CRM", deal.amount ? A.money(deal.amount) : "None", off ? A.badge(A.money(f.amount) + " on the calls", "warn") : "", "a1") +
       A.kpi("Close date", deal.close_date ? A.day(deal.close_date) : "None", moved ? A.badge(A.day(f.close) + " on the calls", "warn") : "", "a2") +
@@ -1506,6 +1590,40 @@ var App = (function () {
   function ask() { location.hash = link({}, { q: A.$("#q").value.trim(), who: A.$("#qwho").value, deal: A.$("#qdeal").value }); }
   A.forms.ask = ask;
   A.changes.ask = ask;
+})(App);
+
+/* The next call on a deal: what to raise, in order, each with the line behind it. */
+(function (A) {
+  "use strict";
+  var S = A.S, D = A.D, B = DebriefBrief, esc = A.esc;
+  var LOOK = { answer: ["message-square-quote", ""], owe: ["handshake", "bad"], chase: ["mail", "warn"], confirm: ["git-compare-arrows", ""], rival: ["swords", "warn"], meet: ["users", ""], close: ["stamp", "good"] };
+  function make(id) { return B.brief(id, S.crm[id], A.entries(id, true), S.states[id], D.today, D); }
+  A.brief = function (id, risks) {
+    var back = ["#deals/" + id, "Back to the deal"];
+    if (!risks.some(function (r) { return r.deal === id; })) return A.paint(A.head("Next call", "", "", ["#deals", "All deals"]) + A.empty("This deal isn't available", "It doesn't exist, or " + esc(A.first(S.user)) + " can't open it.", '<a class="btn primary" href="#deals">All deals</a>', "lock"));
+    var b = make(id), n = 0;
+    if (!b.points.length) return A.paint(A.head("Next call: " + esc(b.company), "", "", back) + A.empty(b.last ? "Nothing to raise" : "No call to build on yet", b.last ? "No open questions, promises or gaps on this deal." : "No call on this deal has a transcript.", '<a class="btn primary" href="#deals/' + id + '">Open the deal</a>', b.last ? "circle-check" : "mic-off"));
+    var top = b.points[0], late = b.points.filter(function (p) { return p.kind === "owe" && !/^(Due|No date)/.test(p.note); }).length;
+    var h = A.head("Next call: " + esc(b.company), "", '<div class="row noprint">' + A.btn("Print", "brief-print", { icon: "file-text" }) + A.btn("Copy as text", "brief-copy", { cls: "primary", icon: "scroll-text", id: id }) + "</div>", back);
+    h += '<div class="grid g-prep"><section class="card hero opener"><span class="badge">Open with this</span><h2>' + esc(top.text) + "</h2><p>" + esc(top.note) + "</p>" + (top.evidence ? '<a class="btn" href="#call/' + top.evidence.call + "/L" + top.evidence.line + '">Hear it' + A.icon("play") + "</a>" : "") + "</section>" +
+      '<section class="card about"><div><p class="label">With</p><ul class="who">' + b["with"].map(function (x) { return "<li>" + A.face(x, "on") + "<b>" + esc(x) + "</b></li>"; }).join("") + '</ul></div><div><p class="label">Last call</p><a href="#call/' + b.last.call + '"><b>' + esc(b.last.title) + "</b></a><p class=\"small\">" + A.dow(b.last.at) + ", " + (b.last.days ? A.words(b.last.days, "day") + " ago" : "today") + '</p></div><div class="row">' + A.badge(A.words(b.points.length, "point")) + (late ? A.badge(late + " of ours late", "bad") : "") + "</div></section></div>";
+    h += '<ol class="agenda">' + B.SECTIONS.map(function (s) {
+      var ps = b.points.filter(function (p) { return p.kind === s[0]; }), l = LOOK[s[0]];
+      if (!ps.length) return "";
+      return '<li class="card"><div class="step-h"><span class="num" aria-hidden="true">' + ++n + "</span><h2>" + s[1] + '</h2></div><ul>' + ps.map(function (p) {
+        return '<li><span class="tile ' + l[1] + '">' + A.icon(l[0]) + '</span><div class="two"><b>' + A.text(p.text) + "</b>" + (p.note ? "<small>" + A.text(p.note) + "</small>" : "") + "</div>" + (p.evidence ? A.at(p.evidence) : "") + "</li>";
+      }).join("") + "</ul></li>";
+    }).join("") + "</ol>";
+    A.paint(h);
+  };
+  A.acts["brief-print"] = function () { window.print(); };
+  A.acts["brief-copy"] = function (id) {
+    var t = B.text(make(id), D.today), old = function () {
+      var a = document.createElement("textarea"); a.value = t; a.className = "hide"; document.body.appendChild(a); a.select();
+      var ok = document.execCommand("copy"); a.remove(); A.toast(ok ? "Copied" : "Copying is blocked in this browser.");
+    };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(function () { A.toast("Copied"); }, old); else old();
+  };
 })(App);
 
 /* Settings: rules, where calls come from, the CRM mapping, alerts, access, jobs, audit and the evals.

@@ -163,6 +163,6 @@ var DebriefDeals = (function () {
       .sort(function (a, b) { return a.missing.length - b.missing.length || b.amount - a.amount || cmp(a.deal, b.deal); });
     return { quarter: quarter.id, rows: rows, total: total, moves: moves };
   }
-  return { view: view, gapTask: gapTask, forecast: forecast, ROLES: ROLES, CHECKS: CHECKS };
+  return { usable: usable, days: days, CLOSED: CLOSED, view: view, gapTask: gapTask, forecast: forecast, ROLES: ROLES, CHECKS: CHECKS };
 })();
 if (typeof module !== "undefined") module.exports = DebriefDeals;

@@ -49,6 +49,7 @@
     var seg = '<nav class="seg" aria-label="Deals"><a href="#deals"' + (id ? "" : ' aria-current="page"') + '>Deals <small>' + risks.length + '</small></a><a href="#deals/promises"' + (id === "promises" ? ' aria-current="page"' : "") + ">Open promises</a></nav>";
     if (!risks.length) return A.paint(A.head("Deals") + A.empty("No deals to show", "Deals you own, or whose calls you were on, show up here.", "", "handshake"));
     if (!id) return A.paint(A.head("Deals", "", seg) + '<ul class="grid g3">' + risks.map(deck).join("") + "</ul>");
+    if (id !== "promises" && parts[2] === "brief") return A.brief(id, risks);
     if (id === "promises") return A.paint(A.head("Deals", "", seg) + allPromises(risks));
     var r = risks.filter(function (x) { return x.deal === id; })[0];
     A.paint(r ? dealView(id, r, back) : A.head("Deal", "", "", back) + A.empty("This deal isn't available", "It doesn't exist, or " + esc(A.first(S.user)) + " can't open it.", '<a class="btn primary" href="#deals">All deals</a>', "lock"));
@@ -66,7 +67,7 @@
   }
   function dealView(id, risk, back) {
     var v = A.deal(id), deal = S.crm[id], may = A.mine(id, "deal.edit"), f = A.forecast([]).rows.filter(function (r) { return r.deal === id; })[0], late = lateOurs(v);
-    var h = A.head(esc(deal.name), esc(A.name(deal.owner)) + ", " + esc(deal.stage), stages(deal.stage), back);
+    var h = A.head(esc(deal.name), esc(A.name(deal.owner)) + ", " + esc(deal.stage), stages(deal.stage) + (v.calls.length && !f.closed ? '<a class="btn primary" href="#deals/' + id + '/brief">' + A.icon("list-checks") + "Prep the next call</a>" : ""), back);
     var off = f.amount && f.amount !== deal.amount, moved = f.close && f.close !== deal.close_date;
     h += '<div class="grid g4">' + A.kpi("Amount in the CRM", deal.amount ? A.money(deal.amount) : "None", off ? A.badge(A.money(f.amount) + " on the calls", "warn") : "", "a1") +
       A.kpi("Close date", deal.close_date ? A.day(deal.close_date) : "None", moved ? A.badge(A.day(f.close) + " on the calls", "warn") : "", "a2") +

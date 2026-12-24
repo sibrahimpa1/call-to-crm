@@ -14,7 +14,7 @@ from .rules import GATED
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-SCRIPTS = ("rules.js", "deals.js", "core.js", "icons.js", "home.js", "player.js", "calls.js", "pipeline.js", "settings.js", "app.js")
+SCRIPTS = ("rules.js", "deals.js", "brief.js", "core.js", "icons.js", "home.js", "player.js", "calls.js", "pipeline.js", "prep.js", "settings.js", "app.js")
 
 
 def seeded():

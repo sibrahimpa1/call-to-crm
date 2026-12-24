@@ -70,3 +70,13 @@ def test_the_page_refuses_what_the_service_refuses(page):
     page.fill("#ed-body", "   ")
     page.click("form.edit .primary")
     assert page.is_visible("#ed-body")
+
+
+def test_the_brief_leads_to_the_line_behind_it(page):
+    page.goto(PAGE + "#deals/D-202")
+    page.click("text=Prep the next call")
+    assert "hold the 2026 rate" in page.inner_text(".opener h2")
+    page.click('[data-act="brief-copy"]')
+    page.locator("#toast", has_text="Cop").wait_for()
+    page.click(".opener .btn")
+    assert "2026 rate" in page.inner_text(".lines .now")

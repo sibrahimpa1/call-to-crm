@@ -11,6 +11,7 @@ review take If-Match with the version from GET /api/calls/{id}; a stale version 
     GET  /api/calls/{id}                             the call, its transcript, proposals and version
     POST /api/calls/{id}/consent | accept-clean | undo | sync
     GET  /api/deals/{id}                             promises, changed facts, buying group and gaps across every call
+    GET  /api/deals/{id}/brief                       what to bring to the next call, with the line behind each point
     PUT  /api/deals/{id}/call|role, POST /api/deals/{id}/task, PUT /api/promises/{id}
     GET  /api/forecast?assume=D-204:yes              the quarter as called and as the calls back it, with a what-if
     POST /api/items/{id}/accept|reject, PATCH /api/items/{id}, POST /api/items/{id}/conflict
@@ -215,6 +216,10 @@ def make_app(svc=None):
     @app.get("/api/deals/{deal}")
     def deal_view(deal: str, who: str = Depends(identity)):
         return guard(svc.deal, who, deal)
+
+    @app.get("/api/deals/{deal}/brief")
+    def deal_brief(deal: str, who: str = Depends(identity)):
+        return guard(svc.brief, who, deal)
 
     @app.put("/api/deals/{deal}/call")
     def deal_call(deal: str, body: dict = Body(...), who: str = Depends(identity), if_match: str = Header(None)):

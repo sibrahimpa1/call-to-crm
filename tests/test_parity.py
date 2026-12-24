@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from debrief import deals, past, risk, rules, search
+from debrief import brief, deals, past, risk, rules, search
 from debrief import transcript as T
 from debrief.data import CALLS, CONTACTS, DEALS, RULES, STAGES, TEAM
 from debrief.desk import RECORDED
@@ -109,6 +109,7 @@ def deal_cases():
         for day in ("2026-11-12", "2026-11-27", "2027-01-05"):
             for dl in DEALS:
                 out.append({"kind": "deal", "dealId": dl, "deal": desk.crm.get(dl), "entries": [e for e in ents if e["call"]["deal"] == dl], "state": states[dl], "today": day})
+                out.append(dict(out[-1], kind="brief"))
                 out += [{"kind": "task", "gap": g, "company": DEALS[dl]["company"]} for g in deals.view(dl, desk.crm.get(dl), desk.entries(dl), states[dl], day)["gaps"]]
             for assume in ([], ["D-204:yes", "D-204:promises", "D-204:rival"], [f"D-202:{c}" for c in deals.CHECKS]):
                 out.append({"kind": "forecast", "deals": desk.crm.deals, "entries": ents, "states": states, "today": day, "quarter": past.QUARTER, "assume": assume})
@@ -118,6 +119,9 @@ def deal_cases():
 def python_result(c):
     if c["kind"] == "deal":
         return deals.view(c["dealId"], c["deal"], c["entries"], c["state"], c["today"])
+    if c["kind"] == "brief":
+        b = brief.brief(c["dealId"], c["deal"], c["entries"], c["state"], c["today"])
+        return dict(b, plain=brief.text(b, c["today"]))
     if c["kind"] == "forecast":
         return deals.forecast(c["deals"], c["entries"], c["states"], c["today"], c["quarter"], c["assume"])
     if c["kind"] == "task":
@@ -148,7 +152,7 @@ def test_browser_rules_match_python():
     assert len(got) == len(cs) > 250
     for c, js in zip(cs, got):
         want = python_result(c)
-        if c["kind"] in ("search", "risk", "deal", "forecast", "task"):
+        if c["kind"] in ("search", "risk", "deal", "brief", "forecast", "task"):
             assert js == want, (c.get("q") or c.get("dealId"), c.get("today"), js, want)
             continue
         assert js["problems"] == want["problems"], (c.get("field") or "email", c.get("value"), js, want)
