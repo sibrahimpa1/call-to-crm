@@ -19,6 +19,7 @@ roles and a hash-chained audit log.
 """
 from __future__ import annotations
 
+import copy
 import csv
 import functools
 import io
@@ -30,7 +31,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import crms, risk
+from . import crms, deals, past, risk
 from . import search as SEARCH
 from . import sources as SRC
 from .data import CALLS, DEALS, RULES, TEAM
@@ -50,6 +51,8 @@ PERMISSIONS = {
     "call.review": ["Rep", "Sales manager"],
     "call.approve_big": ["Sales manager"],
     "call.sync": ["Rep", "Sales manager"],
+    "deal.edit": ["Rep", "Sales manager"],
+    "forecast.call": ["Rep", "Sales manager"],
     "call.consent": ["Rep", "Sales manager"],
     "errors.manage": ["RevOps admin"],
     "settings.edit": ["RevOps admin"],
@@ -244,8 +247,7 @@ class Service:
         """A rep reads their own deals, and calls they were on."""
         if self._role(who) != "Rep" or DEALS[deal]["owner"] == who:
             return True
-        entries = [self.desk.calls[call_id]] if call_id in self.desk.calls else [] if call_id else [e for e in self.desk.calls.values() if e["call"]["deal"] == deal]
-        return any(who in e["call"]["speakers"] for e in entries)
+        return any(who in e["call"]["speakers"] for e in self.desk.entries(deal) if call_id in (None, e["call"]["id"]))
 
     # ---------- persistence ----------
     @contextmanager
@@ -290,6 +292,9 @@ class Service:
     def _save(self, call_id):
         e = self.desk.calls[call_id]
         self.s.put("reviews", call_id, e, status=e["status"])
+        self._save_mocks()
+
+    def _save_mocks(self):
         crm = self.desk.crm
         self.s.put("mocks", "state", {"deals": crm.deals, "notes": crm.notes, "seen": crm.seen, "fail_next": crm.fail_next,
                                       "tasks": self.desk.tasks.tasks, "task_seen": self.desk.tasks.seen, "drafts": self.desk.mail.drafts,
@@ -419,14 +424,53 @@ class Service:
         cid = entry["call"]["id"]
         self._owner_check(who, entry, "call.review", f"item:{item_id}")
         self._expect(cid, expect)
-        was = it["state"]
+        self._remember(who, entry)
+        self._decide(who, entry, it, accept)
+        self._refresh(cid)
+        return it
+
+    def _decide(self, who, entry, it, accept):
+        item_id, cid, was = it["id"], entry["call"]["id"], it["state"]
         self.desk.decide(item_id, who, accept)
         self.audit.record(who, "item." + ("approved" if was == "awaiting_manager" and it["state"] == "accepted" else it["state"]), f"item:{item_id}",
                           {"call": cid, "kind": it["kind"], "field": it.get("field"), "to": it.get("to")}, role=self._role(who))
         if it["state"] == "awaiting_manager":
             self._awaiting(entry, it, who)
-        self._refresh(cid)
-        return it
+
+    def _remember(self, who, entry):
+        """Keep the review as it was, so the last ten steps can be undone."""
+        entry["undo"] = [*entry.get("undo", []), {"by": who, "items": copy.deepcopy(entry["items"])}][-10:]
+
+    @atomic
+    def undo(self, who, call_id, expect=None):
+        """Take back your own last step on a call. Someone else's step on top of it blocks this, and so does a sync."""
+        entry = self.desk.calls[call_id]
+        self._owner_check(who, entry, "call.review", f"call:{call_id}")
+        self._expect(call_id, expect)
+        if entry["status"] == "synced":
+            raise ValueError("this call is already synced")
+        if not entry.get("undo"):
+            raise ValueError("nothing to undo")
+        if entry["undo"][-1]["by"] != who:
+            raise ValueError(f"{USERS[entry['undo'][-1]['by']]['name']} made the last change")
+        waiting = {i["id"]: i for i in entry["items"] if i["state"] == "awaiting_manager"}
+        entry["items"] = entry["undo"].pop()["items"]
+        for it in entry["items"]:
+            if it.get("field") == "amount" and it["state"] in ("proposed", "awaiting_manager"):
+                self.desk.recheck(entry, it)                       # the threshold may have moved since
+        entry["status"] = "review"
+        self.desk._status(entry)
+        withdrawn = [i for i in entry["items"] if i["id"] in waiting and i["state"] != "awaiting_manager"]
+        if withdrawn:                                              # the manager was already asked: say it's off, and ask afresh next time
+            entry["rev"] += 1
+            mgr = next(u for u, x in USERS.items() if x["role"] == "Sales manager")
+            for i in withdrawn:
+                key = f"withdrawn:{i['id']}:r{entry['rev']}"
+                self.jobs.enqueue("slack.alert", {"key": key, "channel": f"@{mgr}", "text": f"{USERS[who]['name']} withdrew {i['field'].replace('_', ' ')} on "
+                                                  f"{DEALS[entry['call']['deal']]['company']}. Nothing to approve."}, key=f"slack:{key}")
+        self.audit.record(who, "review.undone", f"call:{call_id}", {"withdrawn": [i["id"] for i in withdrawn]}, role=self._role(who))
+        self._refresh(call_id)
+        return {"status": entry["status"], "left": len(entry["undo"])}
 
     def _awaiting(self, entry, it, who):
         c = entry["call"]
@@ -445,12 +489,13 @@ class Service:
         entry = self.desk.calls[call_id]
         self._owner_check(who, entry, "call.review", f"call:{call_id}")
         self._expect(call_id, expect)
-        n = 0
-        for it in list(entry["items"]):
-            if it["state"] == "proposed" and not it["problems"]:
-                self.decide(who, it["id"], True)
-                n += 1
-        return n
+        clean = [it for it in entry["items"] if it["state"] == "proposed" and not it["problems"]]
+        if clean:
+            self._remember(who, entry)                             # one step, however many proposals
+            for it in clean:
+                self._decide(who, entry, it, True)
+            self._refresh(call_id)
+        return len(clean)
 
     @atomic
     def resolve_conflict(self, who, item_id, keep, expect=None):
@@ -459,6 +504,7 @@ class Service:
         self._expect(entry["call"]["id"], expect)
         if keep not in ("call", "crm"):
             raise ValueError("keep is 'call' or 'crm'")
+        self._remember(who, entry)
         it = self.desk.resolve_conflict(item_id, who, keep)
         self.audit.record(who, "item.conflict_resolved", f"item:{item_id}", {"kept": keep}, role=self._role(who))
         self._refresh(entry["call"]["id"])
@@ -470,6 +516,7 @@ class Service:
         entry, _ = self.desk.item(item_id)
         self._owner_check(who, entry, "call.review", f"item:{item_id}")
         self._expect(entry["call"]["id"], expect)
+        self._remember(who, entry)
         try:
             it = self.desk.edit(item_id, who, **{str(k): v for k, v in changes.items() if k not in ("item_id", "user")})
         except DeskError as e:
@@ -621,11 +668,15 @@ class Service:
     def call_detail(self, who, call_id):
         self._need(who, "read", f"call:{call_id}")
         row = self.s.get("calls", call_id)
+        if row is None and call_id in self.desk.past:
+            e = self.desk.past[call_id]
+            row = {"id": call_id, "title": e["call"]["title"], "deal": e["call"]["deal"], "at": e["call"]["at"], "source": e["call"]["source"], "_status": "synced"}
         if row is None or not self._sees(who, row["deal"], call_id):      # the same answer either way, so an id reveals nothing
             raise KeyError(call_id)
-        e = self.desk.calls.get(call_id)
+        e = self.desk.calls.get(call_id) or self.desk.past.get(call_id)
         return {"call": dict(_clean(row), status=row["_status"]), "review": e and {k: e[k] for k in ("status", "items", "rev", "synced", "redacted")},
-                "lines": e and e.get("lines"), "stats": e and e.get("stats"), "version": e and self.version(call_id)}
+                "lines": e and e.get("lines"), "stats": e and e.get("stats"), "version": e and (1 if e.get("past") else self.version(call_id)),
+                "can_undo": bool(e and e["status"] != "synced" and e.get("undo") and e["undo"][-1]["by"] == who)}
 
     @atomic
     def search(self, who, q, speaker=None, deal=None, limit=30):
@@ -634,7 +685,112 @@ class Service:
             raise ValueError("speaker is customer or team")
         if len(q) > 200:
             raise ValueError("a question is up to 200 characters")
-        return SEARCH.search([e for i, e in self.desk.calls.items() if self._sees(who, e["call"]["deal"], i)], q, who=speaker, deal=deal, limit=limit)
+        return SEARCH.search([e for e in self.desk.entries() if self._sees(who, e["call"]["deal"], e["call"]["id"])], q, who=speaker, deal=deal, limit=limit)
+
+    # ---------- deals across calls ----------
+    def _state(self, deal):
+        """What people added to a deal: forecast calls, promises marked by hand, roles set by hand, tasks for gaps."""
+        row = self.s.get("deals", deal)
+        if row:
+            return _clean(row), row["_version"]
+        return {"rep": past.REP_CALLS.get(deal, "pipeline"), "manager": None, "roles": {}, "tasks": {},
+                "marks": {k: v for k, v in past.MARKS.items() if any(k.startswith(e["call"]["id"] + "-") for e in self.desk.entries(deal))}}, 0
+
+    def _change(self, who, deal, perm, expect):
+        if deal not in DEALS or not self._sees(who, deal):
+            raise KeyError(deal)
+        self._need(who, perm, f"deal:{deal}")
+        if DEALS[deal]["owner"] != who and self._role(who) != "Sales manager":
+            self._deny(who, perm, f"deal:{deal}", f"{deal} is {TEAM[DEALS[deal]['owner']]['name']}'s deal")
+        state, version = self._state(deal)
+        if expect is not None and int(expect) != version:
+            raise Conflict(f"{deal} changed since you loaded it (version {version}, you had {expect}): reload and try again")
+        return state
+
+    def _view(self, deal, state):
+        return deals.view(deal, self.desk.crm.get(deal), self.desk.entries(deal), state, self.today())
+
+    @atomic
+    def deal(self, who, deal):
+        self._need(who, "read", f"deal:{deal}")
+        if deal not in DEALS or not self._sees(who, deal):
+            raise KeyError(deal)
+        state, version = self._state(deal)
+        crm = self.desk.crm.get(deal)
+        return dict(self._view(deal, state), crm=crm, version=version,
+                    forecast=deals.row(deal, crm, self.desk.entries(deal), state, self.today(), past.QUARTER["end"]))
+
+    @atomic
+    def forecast(self, who, assume=()):
+        """The quarter over the deals this person can see. `assume` treats named failing checks as done, and saves nothing."""
+        self._need(who, "read", "forecast")
+        seen = {d: self.desk.crm.get(d) for d in DEALS if self._sees(who, d)}
+        return deals.forecast(seen, self.desk.entries(), {d: self._state(d)[0] for d in seen}, self.today(), past.QUARTER, set(assume))
+
+    @atomic
+    def call_deal(self, who, deal, call, note="", expect=None):
+        """The owner sets the rep's forecast call. The manager sets their own next to it, with a reason, and never overwrites the rep's."""
+        state = self._change(who, deal, "forecast.call", expect)
+        if call not in deals.CATEGORIES and not (call is None and self._role(who) == "Sales manager"):
+            raise ValueError(f"call is one of {', '.join(deals.CATEGORIES)}")
+        if not isinstance(note, str) or len(note) > 300:
+            raise ValueError("a note is up to 300 characters")
+        if self._role(who) == "Sales manager":
+            if call and call != state["rep"] and not note.strip():
+                raise ValueError("say why your call differs from the rep's")
+            state["manager"] = {"call": call, "note": note.strip(), "by": who, "at": self.today()} if call else None
+        else:
+            state["rep"] = call
+        self.s.put("deals", deal, state)
+        self.audit.record(who, "forecast.called", f"deal:{deal}", {"call": call, "note": note.strip()}, role=self._role(who))
+        return self.deal(who, deal)
+
+    @atomic
+    def mark_promise(self, who, promise, state, expect=None):
+        """What a person knows beats what the calls show. state=None goes back to the calls."""
+        deal = next((e["call"]["deal"] for e in self.desk.entries() for p in (e.get("read") or {}).get("promises", []) if p["id"] == promise), None)
+        if deal is None:
+            raise KeyError(promise)
+        st = self._change(who, deal, "deal.edit", expect)
+        if state is None:
+            st["marks"].pop(promise, None)
+        elif state in deals.STATES:
+            st["marks"][promise] = {"state": state, "by": who, "at": self.today()}
+        else:
+            raise ValueError("state is kept, broken or null")
+        self.s.put("deals", deal, st)
+        self.audit.record(who, "promise.marked", f"promise:{promise}", {"state": state}, role=self._role(who))
+        return self.deal(who, deal)
+
+    @atomic
+    def set_role(self, who, deal, name, role, expect=None):
+        st = self._change(who, deal, "deal.edit", expect)
+        if not any(p["name"] == name for p in self._view(deal, st)["people"]):
+            raise KeyError(name)
+        if role is None:
+            st["roles"].pop(name, None)
+        elif role in deals.ROLES:
+            st["roles"][name] = role
+        else:
+            raise ValueError(f"role is one of {', '.join(deals.ROLES)}")
+        self.s.put("deals", deal, st)
+        self.audit.record(who, "role.set", f"deal:{deal}", {"name": name, "role": role}, role=self._role(who))
+        return self.deal(who, deal)
+
+    @atomic
+    def plan_gap(self, who, deal, gap, expect=None):
+        """Turn a gap in the buying group into a task for the deal's owner, once."""
+        st = self._change(who, deal, "deal.edit", expect)
+        g = next((x for x in self._view(deal, st)["gaps"] if x["id"] == gap), None)
+        if g is None:
+            raise KeyError(gap)
+        if not g["task"]:
+            t = self.desk.tasks.create(deals.gap_task(g, DEALS[deal]["company"]), DEALS[deal]["owner"], None, key=f"gap:{deal}:{gap}")
+            st["tasks"][gap] = t["id"]
+            self.s.put("deals", deal, st)
+            self._save_mocks()
+            self.audit.record(who, "task.created", f"deal:{deal}", {"gap": gap, "task": t["id"]}, role=self._role(who))
+        return self.deal(who, deal)
 
     # ---------- deal risk ----------
     def assess(self, day=None):
@@ -689,9 +845,11 @@ class Service:
             review = [e["call"]["title"] for e in mine if e["status"] == "review"]
             waiting = sum(i["state"] == "awaiting_manager" for e in mine for i in e["items"])
             ready = [e["call"]["title"] for e in mine if e["status"] == "ready"]
+            late = sum(p["ours"] and p["state"] in ("broken", "overdue") for d in DEALS if DEALS[d]["owner"] == u for p in self._view(d, self._state(d)[0])["promises"])
             hot = [f"{r['company']} ({r['score']})" for r in risks.values() if r["owner"] == u and r["level"] == "high"]
             text = (f"Your week, {x['name'].split()[0]}: {len(review)} call{'s' if len(review) != 1 else ''} to review"
                     + (f" ({', '.join(review)})" if review else "") + f", {len(ready)} ready to sync, {waiting} change{'s' if waiting != 1 else ''} waiting for the manager"
+                    + (f", {late} promise{'s' if late != 1 else ''} to customers past due" if late else "")
                     + (f". Deals at high risk: {', '.join(hot)}." if hot else "."))
             self.jobs.enqueue("slack.alert", {"key": f"digest:{week}:{u}", "channel": f"@{u}", "text": text}, key=f"slack:digest:{week}:{u}")
             sent += 1

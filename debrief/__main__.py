@@ -1,4 +1,4 @@
-"""python -m debrief demo | eval | site | service-demo | worker [--once] | key USER [LABEL]"""
+"""python -m debrief demo | forecast | eval | site | service-demo | worker [--once] | key USER [LABEL]"""
 import json
 import sys
 
@@ -65,6 +65,17 @@ def main(argv):
     cmd = argv[0] if argv else "demo"
     if cmd == "demo":
         return demo()
+    if cmd == "forecast":
+        from . import deals, past
+        from .data import TODAY
+        d = Desk()
+        f = deals.forecast(d.crm.deals, d.entries(), {k: {"rep": v, "marks": past.MARKS} for k, v in past.REP_CALLS.items()}, TODAY, past.QUARTER)
+        for r in f["rows"]:
+            if r["in_quarter"]:
+                print(f"{r['company']:<22} rep {r['rep']:<9} ${r['crm_amount'] or 0:>7,}   calls {r['backed']:<9} ${r['amount'] or 0:>7,}   missing: {', '.join(r['missing']) or 'nothing'}")
+        t = f["total"]
+        print(f"{past.QUARTER['name']}: reps commit ${t['rep']:,}, the calls back ${t['backed']:,}, ${t['short']:,} short of target")
+        return 0
     if cmd == "eval":
         r = evals.run()
         print(json.dumps(r, indent=1))

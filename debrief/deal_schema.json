@@ -1,0 +1,15 @@
+{
+  "type": "object", "additionalProperties": false,
+  "required": ["promises", "facts", "people"],
+  "properties": {
+    "promises": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["text", "by", "about", "evidence"],
+      "properties": {"text": {"type": "string"}, "by": {"type": "string"}, "due_phrase": {"type": "string"}, "brings": {"type": "string"},
+                     "about": {"type": "array", "items": {"type": "string"}}, "asked": {"type": "string"}, "evidence": {"type": "string"}}}},
+    "facts": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["key", "evidence"],
+      "properties": {"key": {"type": "string", "enum": ["price", "budget", "sign_by", "sites", "dso"]}, "value": {"type": "number"},
+                     "phrase": {"type": "string"}, "evidence": {"type": "string"}}}},
+    "people": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "role", "evidence"],
+      "properties": {"name": {"type": "string"}, "role": {"type": "string", "enum": ["signer", "sponsor", "evaluator", "user", "legal"]}, "evidence": {"type": "string"},
+                     "stance": {"type": "string", "enum": ["for", "against", "unsure"]}, "stance_evidence": {"type": "string"}}}}
+  }
+}

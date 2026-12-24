@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from debrief import risk, rules, search
+from debrief import deals, past, risk, rules, search
 from debrief import transcript as T
 from debrief.data import CALLS, CONTACTS, DEALS, RULES, STAGES, TEAM
 from debrief.desk import RECORDED
@@ -79,7 +79,38 @@ def risk_cases():
     return out
 
 
+def deal_cases():
+    from debrief.desk import Desk
+    base = {d: {"rep": past.REP_CALLS[d], "marks": past.MARKS} for d in DEALS}
+    touched = {d: dict(s, marks={"C-092-p2": {"state": "kept", "by": "maya", "at": "2026-11-27"}, "C-094-p1": {"state": "kept", "by": "lin", "at": "2026-11-27"}},
+                       roles={"Sam Okafor": "sponsor", "Dr. Hale": "evaluator"}, tasks={"not_met:Greg Moss": "T-9"},
+                       manager={"call": "best", "note": "n", "by": "tom", "at": "2026-11-27"} if d == "D-202" else None) for d, s in base.items()}
+    d = Desk()                                   # reviews under way: a rejected price, a moved date, a rejected task
+    for cid, field in (("C-104", "amount"), ("C-102", "close_date")):
+        d.decide(next(i["id"] for i in d.calls[cid]["items"] if i.get("field") == field), "maya", False)
+    acts = [i for i in d.calls["C-101"]["items"] if i["kind"] == "action"]
+    d.decide(acts[0]["id"], "maya", False)
+    d.edit(acts[-1]["id"], "maya", due="2026-12-01")
+    d.crm.deals["D-203"]["competitor"] = "SFTP"
+    out = []
+    for desk, states in ((Desk(), base), (d, touched)):
+        ents = [{"call": e["call"], "lines": e.get("lines", []), "items": e["items"], "read": e.get("read")} for e in desk.entries()]
+        for day in ("2026-11-12", "2026-11-27", "2027-01-05"):
+            for dl in DEALS:
+                out.append({"kind": "deal", "dealId": dl, "deal": desk.crm.get(dl), "entries": [e for e in ents if e["call"]["deal"] == dl], "state": states[dl], "today": day})
+                out += [{"kind": "task", "gap": g, "company": DEALS[dl]["company"]} for g in deals.view(dl, desk.crm.get(dl), desk.entries(dl), states[dl], day)["gaps"]]
+            for assume in ([], ["D-204:yes", "D-204:promises", "D-204:rival"], [f"D-202:{c}" for c in deals.CHECKS]):
+                out.append({"kind": "forecast", "deals": desk.crm.deals, "entries": ents, "states": states, "today": day, "quarter": past.QUARTER, "assume": assume})
+    return out
+
+
 def python_result(c):
+    if c["kind"] == "deal":
+        return deals.view(c["dealId"], c["deal"], c["entries"], c["state"], c["today"])
+    if c["kind"] == "forecast":
+        return deals.forecast(c["deals"], c["entries"], c["states"], c["today"], c["quarter"], c["assume"])
+    if c["kind"] == "task":
+        return deals.gap_task(c["gap"], c["company"])
     if c["kind"] == "risk":
         return risk.assess(c["dealId"], c["deal"], c["entries"], c["today"])
     if c["kind"] == "search":
@@ -95,7 +126,7 @@ def python_result(c):
 def test_browser_rules_match_python():
     if not shutil.which("node"):
         pytest.skip("needs node")
-    cs = cases() + search_cases() + risk_cases()
+    cs = cases() + search_cases() + risk_cases() + deal_cases()
     D = {"team": TEAM, "contacts": CONTACTS, "stages": STAGES, "rules": RULES, "gated": rules.GATED}
     with tempfile.TemporaryDirectory() as tmp:
         cin, cout = Path(tmp) / "c.json", Path(tmp) / "o.json"
@@ -106,7 +137,7 @@ def test_browser_rules_match_python():
     assert len(got) == len(cs) > 250
     for c, js in zip(cs, got):
         want = python_result(c)
-        if c["kind"] in ("search", "risk"):
+        if c["kind"] in ("search", "risk", "deal", "forecast", "task"):
             assert js == want, (c.get("q") or c.get("dealId"), c.get("today"), js, want)
             continue
         assert js["problems"] == want["problems"], (c.get("field") or "email", c.get("value"), js, want)

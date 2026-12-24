@@ -9,7 +9,10 @@ review take If-Match with the version from GET /api/calls/{id}; a stale version 
     POST /api/sources/gong/poll/{call}               Gong is polled, not pushed
     GET  /api/calls?status=&deal=&q=&limit=&offset=  calls, filtered and paged
     GET  /api/calls/{id}                             the call, its transcript, proposals and version
-    POST /api/calls/{id}/consent | accept-clean | sync
+    POST /api/calls/{id}/consent | accept-clean | undo | sync
+    GET  /api/deals/{id}                             promises, changed facts, buying group and gaps across every call
+    PUT  /api/deals/{id}/call|role, POST /api/deals/{id}/task, PUT /api/promises/{id}
+    GET  /api/forecast?assume=D-204:yes              the quarter as called and as the calls back it, with a what-if
     POST /api/items/{id}/accept|reject, PATCH /api/items/{id}, POST /api/items/{id}/conflict
     GET  /api/search?q=&speaker=&deal=               what was said, across every call
     GET  /api/risks, POST /api/risks/run             the deal risk watch
@@ -202,6 +205,36 @@ def make_app(svc=None):
         n = guard(svc.accept_clean, who, call_id, version(if_match))
         svc.jobs.run_due()
         return {"accepted": n, "version": svc.version(call_id)}
+
+    @app.post("/api/calls/{call_id}/undo")
+    def undo(call_id: str, who: str = Depends(identity), if_match: str = Header(None)):
+        r = guard(svc.undo, who, call_id, version(if_match))
+        svc.jobs.run_due()
+        return dict(r, version=svc.version(call_id))
+
+    @app.get("/api/deals/{deal}")
+    def deal_view(deal: str, who: str = Depends(identity)):
+        return guard(svc.deal, who, deal)
+
+    @app.put("/api/deals/{deal}/call")
+    def deal_call(deal: str, body: dict = Body(...), who: str = Depends(identity), if_match: str = Header(None)):
+        return guard(svc.call_deal, who, deal, body.get("call"), body.get("note", ""), version(if_match))
+
+    @app.put("/api/deals/{deal}/role")
+    def deal_role(deal: str, body: dict = Body(...), who: str = Depends(identity), if_match: str = Header(None)):
+        return guard(svc.set_role, who, deal, body.get("name"), body.get("role"), version(if_match))
+
+    @app.post("/api/deals/{deal}/task")
+    def deal_task(deal: str, body: dict = Body(...), who: str = Depends(identity), if_match: str = Header(None)):
+        return guard(svc.plan_gap, who, deal, body.get("gap"), version(if_match))
+
+    @app.put("/api/promises/{promise}")
+    def promise(promise: str, body: dict = Body(...), who: str = Depends(identity), if_match: str = Header(None)):
+        return guard(svc.mark_promise, who, promise, body.get("state"), version(if_match))
+
+    @app.get("/api/forecast")
+    def quarter(assume: str = "", who: str = Depends(identity)):
+        return guard(svc.forecast, who, [a for a in assume[:1000].split(",") if a])
 
     @app.post("/api/items/{item_id}/{what}")
     def decide(item_id: str, what: str, body: dict = Body(None), who: str = Depends(identity), if_match: str = Header(None)):

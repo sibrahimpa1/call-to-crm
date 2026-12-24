@@ -2,8 +2,8 @@
 The run fails if any planted mistake gets through, or if a clean proposal is blocked. The risk watch
 and the call search have their own cases: signals each deal must raise (and must not), each with a real
 line from the call, and questions whose answer is a known line."""
-from . import risk, rules, search
-from .data import CALLS, DEALS
+from . import deals, past, risk, rules, search
+from .data import CALLS, DEALS, TODAY
 from .desk import RECORDED, Desk, DeskError
 
 PLANTED = [  # (call, how to find the item, the problem level that must appear, what the mistake is)
@@ -32,6 +32,32 @@ SEARCHES = [  # (question, speaker filter, (call, second) that must be in the to
 REDACTED_QUERIES = ["555-0142", "4111"]
 
 
+# What became of each promise, which facts moved, who is missing, and what the calls back, known in advance.
+PROMISES = {"C-091-p1": "overdue", "C-091-p2": "kept", "C-092-p1": "kept", "C-092-p2": "broken", "C-093-p1": "kept", "C-093-p2": "overdue",
+            "C-094-p1": "broken", "C-094-p2": "moved", "C-095-p1": "kept", "C-104-p2": "open"}
+CHANGED = {"D-201": {"budget", "dso"}, "D-202": {"price", "sign_by", "sites"}, "D-203": set(), "D-204": {"price", "sign_by"}, "D-205": set(), "D-206": set()}
+MISSING = {"D-201": {"not_met:Greg Moss", "not_met:IT"}, "D-203": {"unknown:sponsor", "not_met:Dr. Hale"}}
+BACKED = {"D-202": "later", "D-204": "best", "D-205": "commit"}
+DROPPED = {("C-101", "stance", "Greg Moss"), ("C-103", "fact", "budget"), ("C-103", "person", "Paul Reed")}
+
+
+def run_deals(desk):
+    states = {d: {"rep": past.REP_CALLS[d], "marks": past.MARKS} for d in DEALS}
+    views = {d: deals.view(d, desk.crm.get(d), desk.entries(d), states[d], TODAY) for d in DEALS}
+    rows = {r["deal"]: r for r in deals.forecast(desk.crm.deals, desk.entries(), states, TODAY, past.QUARTER)["rows"]}
+    got = {p["id"]: p["state"] for v in views.values() for p in v["promises"]}
+    out = [{"case": f"{p} is {want}", "group": "promises", "ok": got.get(p) == want} for p, want in PROMISES.items()]
+    out += [{"case": f"{DEALS[d]['company']}: {', '.join(sorted(w)) or 'nothing'} changed", "group": "facts", "ok": {f["key"] for f in views[d]["facts"] if f["changed"]} == w}
+            for d, w in CHANGED.items()]
+    out += [{"case": f"{DEALS[d]['company']}: {', '.join(sorted(x.split(':')[1] for x in w))} missing", "group": "people", "ok": w <= {g["id"] for g in views[d]["gaps"]}}
+            for d, w in MISSING.items()]
+    out += [{"case": f"{DEALS[d]['company']} is backed as {w}", "group": "forecast", "ok": rows[d]["backed"] == w} for d, w in BACKED.items()]
+    dropped = {(e["call"]["id"], x["kind"], x["what"]) for e in desk.entries() for x in (e.get("read") or {}).get("dropped", [])}
+    out += [{"case": f"{c}: made-up {k} “{w}” dropped", "group": "planted", "ok": (c, k, w) in dropped} for c, k, w in sorted(DROPPED)]
+    out.append({"case": "nothing else dropped", "group": "planted", "ok": dropped == DROPPED})
+    return out
+
+
 def run_risk(desk):
     out = []
     for did in RISK_MUST:
@@ -58,6 +84,7 @@ def run():
     desk = Desk()
     risks = run_risk(desk)
     searches, leaks = run_search(desk)
+    across = run_deals(desk)
     caught = []
     for cid, pick, level, what in PLANTED:
         it = next(i for i in desk.calls[cid]["items"] if pick(i))
@@ -96,5 +123,5 @@ def run():
     guards["phone_redacted_before_model"] = any(r["kind"] == "phone number" for r in desk.calls["C-103"]["redacted"]) and \
         all("555-0142" not in ln["text"] for ln in desk.calls["C-103"]["lines"])
     ok = all(c["caught"] for c in caught) and not false_alarms and all(guards.values())
-    ok = ok and all(not r["missed"] and not r["false"] and r["evidence_real"] for r in risks) and all(x["found"] for x in searches) and not leaks
-    return {"planted": caught, "false_alarms": false_alarms, "guards": guards, "risk": risks, "search": searches, "search_leaks": leaks, "ok": ok}
+    ok = ok and all(not r["missed"] and not r["false"] and r["evidence_real"] for r in risks) and all(x["found"] for x in searches) and not leaks and all(x["ok"] for x in across)
+    return {"planted": caught, "false_alarms": false_alarms, "guards": guards, "risk": risks, "search": searches, "deals": across, "search_leaks": leaks, "ok": ok}

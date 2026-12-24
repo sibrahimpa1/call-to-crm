@@ -32,6 +32,10 @@ The demo is a made-up seller, Ledgerline (accounts-receivable software), and a w
 - **Sync you can retry.** CRM, tasks, note and draft are written with idempotency keys, so a retry after a rate limit writes nothing twice; the deal is read back and compared field by field.
 - **Talk metrics.** Talk share, questions asked and the longest stretch, from the transcript.
 - **Deal risk watch.** Every morning code reads each deal's calls and CRM record and scores the signals that predict a slip (competitor, price pressure, a close date pushed two weeks or more, a smaller amount, a signer who was never on a call, one contact on a deal of $20,000 or more, a customer promise that's due, our follow-ups past due, no call for a week). Each signal carries its quote and a next step. A new risk is posted to Slack and sent as a `deal.at_risk` webhook once; the same risk the next day is not repeated. On Mondays each rep gets a digest of what is waiting.
+- **Promises across calls.** Every promise either side made, and what became of it: kept, asked for again, moved, overdue or open, each with the later line that settled it. A person can mark one by hand and take that back.
+- **The buying group.** Who signs, sponsors, evaluates or uses it, who has only been named, and who to ask for an introduction. A gap becomes one task for the deal's owner.
+- **A forecast the calls can back.** Six checks per deal (price said, a customer date inside the quarter, the signer on a call, a yes on the last call, our promises kept, no rival) next to the rep's own call, with a what-if and the manager's call with a reason.
+- **Undo.** The last ten steps of a review can be taken back until it is synced; accepting everything at once is one step, and a change already waiting for the manager is withdrawn.
 - **Ask the calls.** Search every redacted transcript by word or "exact phrase", for the customer's lines or ours, on one deal or all. A few sales words widen to what people say (price finds cost, rate and budget). The browser runs the same search and risk code, and the parity test holds them to the Python answers.
 
 ## Run it
@@ -96,6 +100,9 @@ The sales manager and RevOps can run the risk watch by hand and export CSV.
 | `POST /api/items/{id}/{accept,reject}`, `PATCH /api/items/{id}` | Decide or edit a proposal (owner checked, edits re-checked; big changes need the Sales manager) |
 | `POST /api/items/{id}/conflict` | Keep the call's value or the CRM's |
 | `POST /api/calls/{id}/sync` | Queue the CRM sync |
+| `POST /api/calls/{id}/undo` | Take back your last step on a review |
+| `GET /api/deals/{id}`, `PUT /api/deals/{id}/{call,role}`, `POST /api/deals/{id}/task`, `PUT /api/promises/{id}` | A deal across its calls: promises, changed facts, buying group, forecast call |
+| `GET /api/forecast?assume=D-204:yes` | The quarter as called and as the calls back it, with a what-if |
 | `GET /api/search?q=&speaker=&deal=` | What was said, across every call |
 | `GET /api/risks`, `POST /api/risks/run` | The deal risk watch |
 | `GET /api/settings/preview/manager-threshold?pct=`, `PUT /api/settings/{key}` | What-if, then the change |
