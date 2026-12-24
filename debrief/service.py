@@ -176,7 +176,7 @@ class Service:
         self.roles = Roles(USERS, PERMISSIONS)
         self.all = _calls()
         self.adapters = {"Zoom": Mock("Zoom"), "Google Meet": Mock("Google Meet"), "Gong": Mock("Gong"), "Fireflies": Mock("Fireflies"),
-                         "crm": Mock("CRM (HubSpot)"), "claude": Mock("Claude (recorded outputs)"), "gmail": Mock("Gmail (drafts only)"),
+                         "crm": Mock("CRM (HubSpot)"), "claude": Mock("Claude (sample outputs)"), "gmail": Mock("Gmail (drafts only)"),
                          "slack": Idem("Slack", "MSG"), "webhooks": Outbound("Outgoing webhooks")}
         with self.s.tx():
             for k, v in DEFAULT_SETTINGS.items():

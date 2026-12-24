@@ -1,4 +1,4 @@
-"""Planted mistakes in the recorded model outputs, and the check that must catch each one.
+"""Planted mistakes in the sample model outputs, and the check that must catch each one.
 The run fails if any planted mistake gets through, or if a clean proposal is blocked. The risk watch
 and the call search have their own cases: signals each deal must raise (and must not), each with a real
 line from the call, and questions whose answer is a known line."""

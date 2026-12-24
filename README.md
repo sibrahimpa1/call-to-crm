@@ -2,7 +2,7 @@
 
 Debrief turns a recorded sales call into CRM changes, tasks and a follow-up draft, and shows the line of the call behind each one. Claude reads the transcript and proposes. Code checks every proposal, decides who must approve it, and syncs what people accepted to HubSpot, Pipedrive or Salesforce.
 
-**[Open the demo](https://sibrahimpa1.github.io/call-to-crm/)**. The seller, the customers and the calls are made up, and Claude's outputs are recorded.
+**[Open the demo](https://sibrahimpa1.github.io/call-to-crm/)**. The seller, the customers and the calls are made up, and the model outputs are samples, not live Claude answers.
 
 ![Reviewing a call: the transcript with quoted lines marked, the proposals beside it and the call's timeline below](docs/screenshots/review.png)
 
@@ -78,7 +78,7 @@ The API is described at `/docs` when the demo mode is on, and at the top of `deb
 ## Limits
 
 - The recorders, CRMs, Slack, task tool and mailbox are mocks behind adapters. Requests, mappings and signature checks follow each vendor's API; the network clients are not included, and nothing has been run against a live account.
-- `DEBRIEF_LIVE=1` sends redacted transcripts to Claude with the same schemas. The evals cover the recorded outputs, not live ones.
+- `DEBRIEF_LIVE=1` sends redacted transcripts to Claude with the same schemas. The evals cover the sample outputs, not live ones.
 - Promises are settled by phrases and people named in later calls, so a promise kept by email stays open until someone marks it. The rules read English only.
 - Consent is a gate per call. It does not know regional law.
 - SQLite suits one team on one machine.

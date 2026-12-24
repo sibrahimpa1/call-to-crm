@@ -72,7 +72,7 @@ def clean_edit(it, changes):
 
 
 def extract(call, lines):
-    """What the model proposes for a call. Offline: the recorded output. Live: Claude, on the redacted transcript."""
+    """What the model proposes for a call. Offline: the sample output. Live: Claude, on the redacted transcript."""
     if os.environ.get("DEBRIEF_LIVE") != "1":
         return RECORDED[call["id"]]
     return _ask(call, lines, "schema.json", "You turn a sales call transcript into CRM updates, tasks and a follow-up email.")  # pragma: no cover
