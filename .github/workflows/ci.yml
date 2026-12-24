@@ -50,9 +50,9 @@ jobs:
         run: |
           docker build -q -t debrief .
           test "$(docker run --rm debrief id -u)" = 10001
-          docker run -d --name d --read-only --tmpfs /tmp -v data:/app/var -p 127.0.0.1:8002:8000 debrief
+          docker run -d --name debrief --read-only --tmpfs /tmp -v data:/app/var -p 127.0.0.1:8002:8000 debrief
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:8002/api/health && break; sleep 1; done
           curl -fs http://127.0.0.1:8002/api/health
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-User: lin' http://127.0.0.1:8002/api/calls)" = 401
-          key=$(docker exec d python -m debrief key lin)
+          key=$(docker exec debrief python -m debrief key lin)
           curl -fs -H "X-API-Key: $key" http://127.0.0.1:8002/api/calls
