@@ -44,6 +44,7 @@ var DebriefRules = (function () {
         }
       }
     } else if (field === "close_date") {
+      if (!value) problems.push({ level: "block", text: "No close date yet. Pick a date." });
       if (value && value < call.at.slice(0, 10)) problems.push({ level: "block", text: "Close date is before the call." });
     } else if (field === "decision_maker") {
       if (!lines.some(function (l) { return value && l.text.toLowerCase().indexOf(String(value).toLowerCase()) >= 0; }))

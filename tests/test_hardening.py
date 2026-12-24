@@ -165,6 +165,16 @@ def test_an_edit_with_the_wrong_kind_of_value_changes_nothing(cid, field, value)
         assert json.dumps(svc.desk.calls[cid]) == before
 
 
+def test_checking_a_call_again_does_not_unblock_a_missing_close_date():
+    svc, _ = fresh()
+    reviewed(svc, "C-101")
+    it = item(svc, "C-101", "close_date")
+    svc.desk.recheck(svc.desk.calls["C-101"], it)
+    assert it["to"] is None and rules.blocked(it)
+    with pytest.raises(DeskError):
+        svc.decide("maya", it["id"], True)
+
+
 def test_a_customer_promise_cannot_be_given_to_the_team():
     d = Desk()
     promise = next(i for i in d.calls["C-103"]["items"] if i.get("waiting_on"))

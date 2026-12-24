@@ -29,7 +29,7 @@ def cases():
                 out.append({"kind": "crm", "field": "amount", "value": v, "line": line, "call": call, "deal": deal})
             for s in STAGES + ["Won-ish"]:
                 out.append({"kind": "crm", "field": "stage", "value": s, "line": line, "call": call, "deal": deal})
-            for d in ("2026-01-01", c["at"][:10], "2027-06-30"):
+            for d in ("2026-01-01", c["at"][:10], "2027-06-30", None):
                 out.append({"kind": "crm", "field": "close_date", "value": d, "line": line, "call": call, "deal": deal})
             for n in ("Greg Moss", "Dr. Hale", "Nobody Here"):
                 out.append({"kind": "crm", "field": "decision_maker", "value": n, "line": line, "call": call, "deal": deal})

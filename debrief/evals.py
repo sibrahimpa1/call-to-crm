@@ -45,8 +45,8 @@ def run_deals(desk):
     states = {d: {"rep": past.REP_CALLS[d], "marks": past.MARKS} for d in DEALS}
     views = {d: deals.view(d, desk.crm.get(d), desk.entries(d), states[d], TODAY) for d in DEALS}
     rows = {r["deal"]: r for r in deals.forecast(desk.crm.deals, desk.entries(), states, TODAY, past.QUARTER)["rows"]}
-    got = {p["id"]: p["state"] for v in views.values() for p in v["promises"]}
-    out = [{"case": f"{p} is {want}", "group": "promises", "ok": got.get(p) == want} for p, want in PROMISES.items()]
+    got = {p["id"]: p for v in views.values() for p in v["promises"]}
+    out = [{"case": f"{p}, {got[p]['text'][0].lower() + got[p]['text'][1:]}: {want}", "group": "promises", "ok": got[p]["state"] == want} for p, want in PROMISES.items()]
     out += [{"case": f"{DEALS[d]['company']}: {', '.join(sorted(w)) or 'nothing'} changed", "group": "facts", "ok": {f["key"] for f in views[d]["facts"] if f["changed"]} == w}
             for d, w in CHANGED.items()]
     out += [{"case": f"{DEALS[d]['company']}: {', '.join(sorted(x.split(':')[1] for x in w))} missing", "group": "people", "ok": w <= {g["id"] for g in views[d]["gaps"]}}

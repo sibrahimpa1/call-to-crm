@@ -251,7 +251,7 @@ def test_live_demo_page_carries_the_new_parts(tmp_path):
     out = tmp_path / "index.html"
     sitebuild.build(out)
     html = out.read_text()
-    for marker in ('href="#deals"', 'href="#ask"', 'id="coach"', "R.assess", "R.search", "whatIf(", "data-csv"):
+    for marker in ('href="#deals"', 'href="#ask"', "R.assess", "R.search", "whatIf(", "data-csv"):
         assert marker in html, marker
     p = sitebuild.payload()
     assert p["risk"][0]["level"] == "high" and all(s["next"] for r in p["risk"] for s in r["signals"])

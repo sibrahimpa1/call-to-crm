@@ -1,17 +1,20 @@
 """Builds site/index.html. Every proposal, check and the synced call in the page come from
 the same Python desk the tests run; web/rules.js re-checks edits in the browser and is
-kept identical to rules.py by tests/test_parity.py."""
+kept identical to rules.py, and web/deals.js to deals.py, by tests/test_parity.py."""
+import base64
+import hashlib
 import json
 import re
 from pathlib import Path
 
-from . import evals, risk
+from . import evals, past, risk
 from .data import CONTACTS, DEALS, RULES, STAGES, TEAM, TODAY
 from .desk import RECORDED, Desk
 from .rules import GATED
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
+SCRIPTS = ("rules.js", "deals.js", "core.js", "calls.js", "pipeline.js", "settings.js", "app.js")
 
 
 def seeded():
@@ -28,9 +31,13 @@ def payload():
         c = e["call"]
         calls.append({"id": cid, "deal": c["deal"], "title": c["title"], "at": c["at"], "duration": c["duration"], "source": c["source"],
                       "speakers": c["speakers"], "failed": c.get("failed"), "lines": e.get("lines", []), "redacted": e["redacted"],
-                      "stats": e.get("stats"), "items": e["items"], "status": e["status"], "synced": e["synced"], "rev": e["rev"],
+                      "stats": e.get("stats"), "items": e["items"], "status": e["status"], "synced": e["synced"], "rev": e["rev"], "read": e.get("read"),
                       "summary": RECORDED.get(cid, {}).get("summary")})
-    return {"today": TODAY, "team": TEAM, "contacts": CONTACTS, "deals": DEALS, "crm": d.crm.deals, "stages": STAGES, "rules": RULES,
+    earlier = [{**{k: e["call"][k] for k in ("id", "deal", "title", "at", "duration", "source", "speakers", "summary")}, "past": True, "lines": e["lines"],
+                "redacted": e["redacted"], "stats": e["stats"], "items": [], "status": "synced", "read": e["read"]} for e in d.past.values()]
+    states = {dl: {"rep": past.REP_CALLS[dl], "manager": None, "roles": {}, "tasks": {},
+                   "marks": {k: v for k, v in past.MARKS.items() if d.calls[k.rsplit("-", 1)[0]]["call"]["deal"] == dl}} for dl in DEALS}
+    return {"past": earlier, "states": states, "quarter": past.QUARTER, "today": TODAY, "team": TEAM, "contacts": CONTACTS, "deals": DEALS, "crm": d.crm.deals, "stages": STAGES, "rules": RULES,
             "gated": GATED, "calls": calls, "tasks": d.tasks.tasks, "drafts": d.mail.drafts, "notes": d.crm.notes, "log": d.log,
             "evals": evals.run(), "svc": svc_payload(),
             "risk": sorted([risk.assess(dl, d.crm.get(dl), [e for e in d.calls.values() if e["call"]["deal"] == dl], TODAY) for dl in DEALS],
@@ -68,8 +75,12 @@ def svc_payload():
 def build(out=ROOT / "site" / "index.html"):
     html = (WEB / "index.html").read_text()
     data = json.dumps(payload(), separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
-    for key, val in (("/*CSS*/", (WEB / "style.css").read_text()), ("/*DATA*/", "window.DEBRIEF = " + data + ";"),
-                     ("/*RULES*/", (WEB / "rules.js").read_text()), ("/*APP*/", (WEB / "app.js").read_text()), ("/*OPS*/", (WEB / "ops.js").read_text())):
+    js = "\n".join((WEB / f).read_text() for f in SCRIPTS)
+    assert "</script" not in js.lower()
+    digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
+    csp = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'sha256-" + digest
+           + "'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">")
+    for key, val in (("<!--CSP-->", csp), ("/*CSS*/", (WEB / "style.css").read_text()), ("/*JS*/", js), ("/*DATA*/", data)):
         html = html.replace(key, val)
     assert not re.search(r"<script[^>]+src=|<link[^>]+href=\"http", html), "the demo page must be self-contained"
     Path(out).parent.mkdir(exist_ok=True)

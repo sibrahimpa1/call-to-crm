@@ -3,38 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Debrief · meeting and call intelligence to your CRM</title>
-<meta name="description" content="Sales call transcripts become CRM updates, tasks and a follow-up draft. Claude proposes; code checks every item against the call; the rep and manager approve; sync is idempotent and read back. A deal risk watch and a search across every call.">
+<!--CSP-->
+<title>Debrief</title>
+<meta name="description" content="Review what a sales call changes in the CRM, next to the line that backs it.">
 <style>/*CSS*/</style>
 </head>
 <body>
-<header id="top">
-  <a class="logo" href="#calls"><span class="mk" aria-hidden="true"></span><span>Debrief</span></a>
-  <form id="askbar" role="search" autocomplete="off">
-    <span class="rec" aria-hidden="true"></span>
-    <input id="q" type="search" placeholder="Ask the calls: competitor, “sign before”, budget…" aria-label="Search what was said on every call">
-    <kbd>/</kbd>
-  </form>
-  <div class="who" id="who"></div>
-</header>
-<p id="demo">Demo on synthetic data: a made-up seller, Ledgerline, and its week of sales calls. Model output is recorded and replayed. <a href="https://github.com/sibrahimpa1/call-to-crm">Source on GitHub</a> · <a href="#" data-act="tour">Take the tour</a></p>
-<main id="view"></main>
-<nav id="nav" aria-label="Sections">
-  <a href="#calls" data-v="calls"><i>◷</i>Week</a>
-  <a href="#deals" data-v="deals"><i>◭</i>Deals <span id="riskcount"></span></a>
-  <a href="#approvals" data-v="approvals"><i>✓</i>Approvals <span id="apcount"></span></a>
-  <a href="#ask" data-v="ask"><i>⌕</i>Ask</a>
-  <a href="#rules" data-v="rules"><i>§</i>Rules</a>
-  <a href="#evals" data-v="evals"><i>◎</i>Evals</a>
-  <a href="#sources" data-v="sources"><i>⇣</i>Sources</a>
-  <a href="#crm" data-v="crm"><i>⇄</i>CRM sync</a>
-  <a href="#admin" data-v="admin"><i>⚙</i>Admin</a>
-</nav>
-<div id="coach" role="dialog" aria-live="polite" hidden></div>
+<a class="skip" href="#view">Skip to content</a>
+<main id="view" tabindex="-1"></main>
+<footer id="deck">
+  <div id="tape" hidden></div>
+  <div class="bar">
+    <a class="logo" href="#calls"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 7v4M7 4v7M11 6v5M15 3v8M19 7v4" stroke="#ff8a5f"/><path d="M3 13v3M7 13v2M11 13v6M15 13v3M19 13v4" stroke="#4cc3ba"/></svg>Debrief</a>
+    <nav id="nav" aria-label="Main">
+      <a href="#calls" data-v="calls">Calls</a>
+      <a href="#deals" data-v="deals">Deals</a>
+      <a href="#forecast" data-v="forecast">Forecast</a>
+      <a href="#approvals" data-v="approvals">Approvals<span id="apcount"></span></a>
+      <a href="#ask" data-v="ask">Search</a>
+      <a href="#settings" data-v="settings">Settings</a>
+    </nav>
+    <div class="meta">
+      <label for="as">Signed in as</label><select id="as"></select>
+      <a href="https://github.com/sibrahimpa1/call-to-crm">Demo data</a>
+    </div>
+  </div>
+</footer>
 <div id="toast" role="status"></div>
-<script>/*DATA*/</script>
-<script>/*RULES*/</script>
-<script>/*OPS*/</script>
-<script>/*APP*/</script>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>/*JS*/</script>
 </body>
 </html>

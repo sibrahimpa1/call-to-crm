@@ -158,6 +158,8 @@ def check_crm(c, call, lines, deal, cfg=None):
         elif resolved and resolved != value:
             problems.append({"level": "fixed", "text": f"“{c['phrase']}” on {call['at'][:10]} means {resolved}, not {value}."})
             value = resolved
+        elif not value:                                # no phrase left to blame, as when an open call is re-checked
+            problems.append({"level": "block", "text": "No close date yet. Pick a date."})
         if value and value < call["at"][:10]:
             problems.append({"level": "block", "text": "Close date is before the call."})
     elif field == "decision_maker":
