@@ -11,24 +11,33 @@ roles and a hash-chained audit log.
   writes with idempotency keys and reads the deal back.
 - Review state (every proposal, edit and decision) is saved in the store after each change and loaded
   back on start, so a restart loses nothing; changes take If-Match against the call's version.
+- Every operation is one database transaction that first loads whatever another process saved, so the API and
+  the worker can run side by side; a crash leaves either all of an operation or none of it.
+- A rep reads their own deals and the calls they were on; managers, RevOps and viewers read everything.
 - A daily risk watch reads every call on a deal and the CRM and alerts the deal owner and the manager
   once per new risk; a Monday digest tells each rep what is waiting.
 """
 from __future__ import annotations
 
 import csv
+import functools
 import io
 import json
 import logging
+import os
+import re
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from . import crms, risk
 from . import search as SEARCH
 from . import sources as SRC
 from .data import CALLS, DEALS, RULES, TEAM
-from .desk import RECORDED, Desk, DeskError
+from .connectors import MockCRM, MockMail, MockTasks
+from .desk import RECORDED, ChangedInCRM, Desk, DeskError
 from .platform.access import ApiKeys, RateLimit, WebhookLog, event_id, sign
+from .platform import egress, oidc
 from .platform.adapters import Mock
 from .platform.audit import Audit
 from .platform.auth import Forbidden, Roles
@@ -48,6 +57,7 @@ PERMISSIONS = {
     "webhooks.manage": ["RevOps admin"],
     "risk.run": ["Sales manager", "RevOps admin"],
     "export": ["Sales manager", "RevOps admin"],
+    "audit.read": ["Sales manager", "RevOps admin", "Viewer"],
     "read": ["Rep", "Sales manager", "RevOps admin", "Viewer"],
 }
 USERS = {"maya": {"name": "Maya Chen", "role": "Rep"}, "priya": {"name": "Priya Nair", "role": "Rep"},
@@ -58,10 +68,13 @@ DEFAULT_SETTINGS = {"crm": "hubspot", "skip_internal": True, "require_recording_
                     "manager_amount_change_pct": RULES["manager_amount_change_pct"], "webhook_tolerance_seconds": 300,
                     "rate_per_minute": 120, "risk_alert_level": "medium", "alert_channel": "#deal-desk"}
 SECRETS = ("zoom_secret", "fireflies_secret")
+SECRET_ENV = {"zoom_secret": "ZOOM_WEBHOOK_SECRET", "fireflies_secret": "FIREFLIES_WEBHOOK_SECRET"}
+DEMO_AUDIENCE, DEMO_PUSHER = "https://debrief.example/api/sources/meet/events", "pubsub-push@debrief-demo.example"
+CALL_ID = re.compile(r"[\w.:/+=-]{1,100}")
 LIMITS = {"max_attempts": (1, 8), "manager_amount_change_pct": (5, 100), "webhook_tolerance_seconds": (30, 3600), "rate_per_minute": (10, 10000)}
 CHOICES = {"risk_alert_level": ("medium", "high"), "skip_internal": (True, False), "require_recording_notice": (True, False)}
 EVENTS = ("call.ready", "item.awaiting_manager", "sync.done", "deal.at_risk")
-ENV = {"Zoom": ["ZOOM_ACCOUNT_ID", "ZOOM_CLIENT_ID", "ZOOM_CLIENT_SECRET", "ZOOM_WEBHOOK_SECRET"], "Google Meet": ["GOOGLE_SERVICE_ACCOUNT_JSON"],
+ENV = {"Zoom": ["ZOOM_ACCOUNT_ID", "ZOOM_CLIENT_ID", "ZOOM_CLIENT_SECRET", "ZOOM_WEBHOOK_SECRET"], "Google Meet": ["GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_PUBSUB_AUDIENCE", "GOOGLE_PUBSUB_EMAIL"],
        "Gong": ["GONG_ACCESS_KEY", "GONG_ACCESS_KEY_SECRET"], "Fireflies": ["FIREFLIES_API_KEY", "FIREFLIES_WEBHOOK_SECRET"],
        "crm": ["HUBSPOT_TOKEN or PIPEDRIVE_API_TOKEN or SALESFORCE_* (OAuth)"], "claude": ["ANTHROPIC_API_KEY"], "gmail": ["GMAIL_CLIENT_ID", "GMAIL_REFRESH_TOKEN"],
        "slack": ["SLACK_BOT_TOKEN"], "webhooks": ["(per subscription)"]}
@@ -94,15 +107,29 @@ class Outbound(Mock):
 
     def __init__(self, name):
         super().__init__(name)
-        self.failing = {}
+        self.failing, self.live = {}, os.environ.get("DEBRIEF_WEBHOOKS_LIVE") == "1"
 
     def call(self, op, **kw):
         url = kw.get("url", "")
+        egress.check_url(url)
+        if self.live:
+            super().call(op, **kw)
+            return egress.post(url, kw["body"].encode(), kw["headers"])
         if self.failing.get(url):
             self.failing[url] -= 1
             super().call(op, **kw)
             raise ConnectionError(f"{url} answered 503")
         return super().call(op, **kw)
+
+
+def slack_text(s):
+    """Words from a call can't become a mention or a disguised link in Slack."""
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def csv_cell(v):
+    """A cell a spreadsheet would run as a formula is written as text."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
 
 
 class Idem(Mock):
@@ -113,6 +140,7 @@ class Idem(Mock):
         self.prefix, self.refs, self.sent = prefix, {}, []
 
     def call(self, op, **kw):
+        kw["text"] = slack_text(kw.get("text") or "")
         super().call(op, **kw)
         k = kw["key"]
         if k not in self.refs:
@@ -125,31 +153,53 @@ def _clean(row):
     return {k: v for k, v in row.items() if not k.startswith("_")}
 
 
+def atomic(fn):
+    """One operation, one transaction (see Service.unit)."""
+    @functools.wraps(fn)
+    def run(self, *a, **kw):
+        with self.unit():
+            return fn(self, *a, **kw)
+    return run
+
+
 class Service:
-    def __init__(self, store=None, token=None, allow_user_header=True):
-        self.s = store or Store()
+    """demo=True uses the published demo secrets and a stand-in for Google. demo=False takes them from the
+    environment, and a source without a secret refuses every webhook."""
+
+    def __init__(self, store=None, token=None, allow_user_header=True, demo=True):
+        self.s, self.demo = store or Store(), demo
         self.audit = Audit(self.s)
-        self.jobs = Jobs(self.s, self.audit, base_delay=120)
+        self.jobs = Jobs(self.s, self.audit, base_delay=120, unit=self.unit)
         self.roles = Roles(USERS, PERMISSIONS)
         self.all = _calls()
         self.adapters = {"Zoom": Mock("Zoom"), "Google Meet": Mock("Google Meet"), "Gong": Mock("Gong"), "Fireflies": Mock("Fireflies"),
                          "crm": Mock("CRM (HubSpot)"), "claude": Mock("Claude (recorded outputs)"), "gmail": Mock("Gmail (drafts only)"),
                          "slack": Idem("Slack", "MSG"), "webhooks": Outbound("Outgoing webhooks")}
-        for k, v in DEFAULT_SETTINGS.items():
-            if self.s.setting(k) is None:
-                self.s.set_setting(k, v)
+        with self.s.tx():
+            for k, v in DEFAULT_SETTINGS.items():
+                now = self.s.setting(k)
+                if k in SECRETS and not demo:
+                    v, now = os.environ.get(SECRET_ENV[k]) or "", None if now in (None, DEFAULT_SETTINGS[k]) or os.environ.get(SECRET_ENV[k]) else now
+                if now is None:
+                    self.s.set_setting(k, v)
+        issuer = oidc.demo_issuer() if demo else None
+        self.google_keys = issuer or oidc.GoogleKeys(self.s.clock)
+        self.google_audience = DEMO_AUDIENCE if demo else os.environ.get("GOOGLE_PUBSUB_AUDIENCE", "")
+        self.google_pusher = DEMO_PUSHER if demo else os.environ.get("GOOGLE_PUBSUB_EMAIL", "")
         self.desk = Desk(fail_first_patch=True, load_all=False, cfg=dict(RULES, manager_amount_change_pct=self.s.setting("manager_amount_change_pct")))
         self.keys = ApiKeys(self.s, self.roles, token=token)
         self.hooks = WebhookLog(self.s)
         self.limits = RateLimit(self.s.clock, per_minute=self.s.setting("rate_per_minute"))
         self.allow_user_header = allow_user_header
-        self._restore()
+        self._stale, self._seen = True, None
+        with self.unit():
+            pass
 
-        @self.jobs.handler("slack.alert")
+        @self.jobs.handler("slack.alert", external=True)
         def slack(p, job):
             return {"ts": self.adapters["slack"].call("chat.postMessage", key=p["key"], channel=p["channel"], text=p["text"])["ref"]}
 
-        @self.jobs.handler("webhook.deliver")
+        @self.jobs.handler("webhook.deliver", external=True)
         def deliver(p, job):
             sub = self.s.x("SELECT * FROM subscriptions WHERE id=?", (p["sub"],)).fetchone()
             if sub is None or sub["disabled_at"]:
@@ -189,9 +239,44 @@ class Service:
     def _settings(self):
         return {k: self.s.setting(k) for k in DEFAULT_SETTINGS}
 
+    # ---------- who sees what ----------
+    def _sees(self, who, deal, call_id=None):
+        """A rep reads their own deals, and calls they were on."""
+        if self._role(who) != "Rep" or DEALS[deal]["owner"] == who:
+            return True
+        entries = [self.desk.calls[call_id]] if call_id in self.desk.calls else [] if call_id else [e for e in self.desk.calls.values() if e["call"]["deal"] == deal]
+        return any(who in e["call"]["speakers"] for e in entries)
+
     # ---------- persistence ----------
+    @contextmanager
+    def unit(self):
+        """A write transaction around one operation. If another process has written since we last looked, its work
+        is loaded first; if the operation fails, memory goes back to what is saved. A refusal is still recorded."""
+        refused = None
+        with self.s.lock:
+            outer = self.s.depth == 0
+            try:
+                with self.s.tx():
+                    if outer and (self._stale or self.s.data_version() != self._seen):
+                        self._restore()
+                        self._stale, self._seen = False, self.s.data_version()
+                    try:
+                        yield
+                    except (Forbidden, PermissionError) as e:
+                        refused = e
+            except BaseException:
+                self._stale = True
+                raise
+        if refused is not None:
+            raise refused
+
     def _restore(self):
-        """Load every review saved before a restart, and the mock systems' state (the real ones keep their own)."""
+        """Load every saved review and setting, and the mock systems' state (the real ones keep their own)."""
+        d = self.desk
+        d.calls, d.log = {}, []
+        d.crm, d.tasks, d.mail = MockCRM(DEALS, fail_first_patch=True), MockTasks(), MockMail()
+        d.rules["manager_amount_change_pct"] = self.s.setting("manager_amount_change_pct")
+        self.limits.per_minute = self.s.setting("rate_per_minute")
         for row in self.s.list("reviews", limit=100000):
             self.desk.calls[row["call"]["id"]] = _clean(row)
         m = self.s.get("mocks", "state")
@@ -224,6 +309,12 @@ class Service:
         return datetime.fromtimestamp(self.s.clock(), timezone.utc).strftime("%Y-%m-%d")
 
     # ---------- arriving calls ----------
+    def _refuse(self, source, why):
+        self.hooks.log(source, None, "rejected", why)
+        self.audit.record(source, "webhook.rejected", f"source:{source}", {"why": why}, role="Service")
+        raise PermissionError(why)
+
+    @atomic
     def webhook(self, source, headers, body: bytes):
         h = {k.lower(): v for k, v in headers.items()}
         if source == "Zoom":
@@ -232,25 +323,32 @@ class Service:
             except ValueError:
                 age = float("inf")
             if age > int(self.s.setting("webhook_tolerance_seconds")):
-                self.hooks.log(source, None, "rejected", "timestamp outside the window")
-                self.audit.record(source, "webhook.rejected", f"source:{source}", {"why": "stale timestamp"}, role="Service")
-                raise PermissionError("stale timestamp")
-        if source == "Zoom" and json.loads(body).get("event") == "endpoint.url_validation":
-            if not SRC.verify(source, self.s.setting("zoom_secret"), headers, body):
-                raise PermissionError("bad signature")
-            return SRC.zoom_url_validation(self.s.setting("zoom_secret"), json.loads(body)["payload"]["plainToken"])
-        secret = self.s.setting({"Zoom": "zoom_secret", "Fireflies": "fireflies_secret"}.get(source, "zoom_secret"))
-        if not SRC.verify(source, secret, headers, body):
-            self.hooks.log(source, None, "rejected", "bad signature")
-            self.audit.record(source, "webhook.rejected", f"source:{source}", {"why": "bad signature"}, role="Service")
-            raise PermissionError("bad signature")
-        d = json.loads(body)
-        call_id = d.get("payload", {}).get("object", {}).get("uuid") or d.get("meetingId") or d.get("call")
-        if not self.hooks.once(source, event_id(source, headers, body)):
+                self._refuse(source, "timestamp outside the window")
+        if source == "Google Meet":
+            scheme, _, token = h.get("authorization", "").partition(" ")
+            try:
+                oidc.verify(token if scheme.lower() == "bearer" else "", self.google_keys(), self.google_audience, self.google_pusher, self.s.clock())
+            except PermissionError as e:
+                self._refuse(source, str(e))
+        else:
+            secret = self.s.setting({"Zoom": "zoom_secret", "Fireflies": "fireflies_secret"}[source])
+            if not SRC.verify(source, secret, headers, body):
+                self._refuse(source, "bad signature" if secret else "no signing secret is set")
+        try:                                                   # nothing in the body is read before its signature holds
+            d = json.loads(body)
+            if source == "Zoom" and d.get("event") == "endpoint.url_validation":
+                return SRC.zoom_url_validation(secret, str(d["payload"]["plainToken"])[:200])
+            call_id = d.get("payload", {}).get("object", {}).get("uuid") or d.get("meetingId") or d.get("call")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ValueError("the event body can't be read")
+        if not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
+            raise ValueError("the event names no recording")
+        if not self.hooks.once(source, event_id(source, body)):
             self.audit.record(source, "recording.duplicate", f"call:{call_id}", {"via": "webhook", "handled": "once"}, role="Service")
             return {"duplicate": True, "call": call_id}
         return self._queue(source, call_id, "webhook")
 
+    @atomic
     def poll(self, source, call_id):
         """Gong has no transcript webhook: a scheduled job asks /v2/calls for new calls."""
         return self._queue(source, call_id, "poll")
@@ -262,7 +360,11 @@ class Service:
         return job
 
     def _ingest(self, source, call_id, consented=False):
-        c = self.all[call_id]
+        c = self.all.get(call_id)
+        if c is None:
+            raise Permanent(f"{source} has no recording {call_id}")
+        if call_id in self.desk.calls:                          # a second trigger never starts a review over
+            return {"status": "already reviewed", "review": self.desk.calls[call_id]["status"]}
         self.adapters[source].call("transcript.get", call=call_id)
         if c.get("deleted"):
             raise Permanent(f"{source} 404: the recording was deleted before its transcript was fetched")
@@ -291,11 +393,16 @@ class Service:
                                                                         "proposals": len(self.desk.calls[call_id]["items"])}, role="system")
         return {"status": status, "proposals": len(self.desk.calls[call_id]["items"])}
 
+    @atomic
     def confirm_consent(self, who, call_id):
         row = self.s.get("calls", call_id)
+        if row is None:
+            raise KeyError(call_id)
         self._need(who, "call.consent", f"call:{call_id}")
         if DEALS[row["deal"]]["owner"] != who and self._role(who) != "Sales manager":
             self._deny(who, "call.consent", f"call:{call_id}", "only the deal owner or the sales manager confirms consent")
+        if row["_status"] != "held":
+            raise ValueError("this call isn't waiting for consent")
         self.audit.record(who, "call.consent_confirmed", f"call:{call_id}", {}, role=self._role(who))
         return self.jobs.enqueue("recording.ingest", {"source": row["source"], "call": call_id, "consented": True}, key=f"ingest:{row['source']}:{call_id}:consent")
 
@@ -306,6 +413,7 @@ class Service:
         if DEALS[deal]["owner"] != who and self._role(who) != "Sales manager":
             self._deny(who, perm, target, f"{deal} is {TEAM[DEALS[deal]['owner']]['name']}'s deal")
 
+    @atomic
     def decide(self, who, item_id, accept=True, expect=None):
         entry, it = self.desk.item(item_id)
         cid = entry["call"]["id"]
@@ -327,10 +435,12 @@ class Service:
         fmt = (lambda v: f"${v:,}") if it["field"] == "amount" else str  # noqa: E731
         text = (f"{USERS[who]['name']} asks you to approve {it['field'].replace('_', ' ')} {fmt(it['from'])} → {fmt(it['to'])} on {DEALS[c['deal']]['company']}"
                 f" ({c['title']})." + (f" The call: “{line['text']}”" if line else ""))
-        self.jobs.enqueue("slack.alert", {"key": f"approve:{it['id']}:r{entry['rev']}", "channel": f"@{mgr}", "text": text}, key=f"slack:approve:{it['id']}:r{entry['rev']}")
+        key = f"approve:{it['id']}:r{entry['rev']}:{it['to']}"          # a new value is a new question
+        self.jobs.enqueue("slack.alert", {"key": key, "channel": f"@{mgr}", "text": text}, key=f"slack:{key}")
         self.emit("item.awaiting_manager", {"item": it["id"], "call": c["id"], "deal": c["deal"], "field": it["field"], "from": it["from"], "to": it["to"],
-                                            "requested_by": who}, key=f"{it['id']}:r{entry['rev']}")
+                                            "requested_by": who}, key=f"{it['id']}:r{entry['rev']}:{it['to']}")
 
+    @atomic
     def accept_clean(self, who, call_id, expect=None):
         entry = self.desk.calls[call_id]
         self._owner_check(who, entry, "call.review", f"call:{call_id}")
@@ -342,6 +452,7 @@ class Service:
                 n += 1
         return n
 
+    @atomic
     def resolve_conflict(self, who, item_id, keep, expect=None):
         entry, _ = self.desk.item(item_id)
         self._owner_check(who, entry, "call.review", f"item:{item_id}")
@@ -353,27 +464,30 @@ class Service:
         self._refresh(entry["call"]["id"])
         return it
 
+    @atomic
     def edit(self, who, item_id, changes, expect=None):
         """Fix a proposal by hand; every check runs again on the new value before it can be accepted."""
         entry, _ = self.desk.item(item_id)
         self._owner_check(who, entry, "call.review", f"item:{item_id}")
         self._expect(entry["call"]["id"], expect)
         try:
-            it = self.desk.edit(item_id, who, **changes)
+            it = self.desk.edit(item_id, who, **{str(k): v for k, v in changes.items() if k not in ("item_id", "user")})
         except DeskError as e:
             raise ValueError(str(e))
         self.audit.record(who, "item.edited", f"item:{item_id}", {"fields": sorted(changes), "problems": [p["level"] for p in it["problems"]]}, role=self._role(who))
         self._refresh(entry["call"]["id"])
         return it
 
-    def request_sync(self, who, call_id):
+    @atomic
+    def request_sync(self, who, call_id, expect=None):
         self._need(who, "call.sync", f"call:{call_id}")
         e = self.desk.calls[call_id]
+        if DEALS[e["call"]["deal"]]["owner"] != who and self._role(who) != "Sales manager":
+            self._deny(who, "call.sync", f"call:{call_id}", "only the deal owner or the sales manager syncs")
+        self._expect(call_id, expect)
         if e["status"] != "ready":
             raise ValueError({"review": "decide every proposal first", "manager": "waiting for the manager", "synced": "already synced",
                               "failed": "no transcript to sync"}[e["status"]])
-        if DEALS[e["call"]["deal"]]["owner"] != who and self._role(who) != "Sales manager":
-            self._deny(who, "call.sync", f"call:{call_id}", "only the deal owner or the sales manager syncs")
         job = self.jobs.enqueue("crm.sync", {"call": call_id, "user": who}, key=f"sync:{call_id}:r{e['rev']}")
         self.audit.record(who, "sync.requested", f"call:{call_id}", {"crm": self.s.setting("crm")}, role=self._role(who))
         return job
@@ -385,7 +499,17 @@ class Service:
         acc = [i for i in e["items"] if i["state"] == "accepted"]
         fields = {i["field"]: i["to"] for i in acc if i["kind"] == "crm"}
         crms.to_crm(crm, fields)                                             # refuse an unmapped field before writing
-        done = self.desk.sync(call_id, user, at=e["call"]["at"][:10] + "T18:00")
+        if e["status"] == "synced":                                          # the job ran twice: nothing left to write
+            return {"steps": len(e["synced"]["steps"])}
+        try:
+            done = self.desk.sync(call_id, user, at=e["call"]["at"][:10] + "T18:00")
+        except ChangedInCRM as err:
+            self._refresh(call_id)
+            self.audit.record("system", "sync.stopped", f"call:{call_id}", {"why": str(err)}, role="system")
+            key = f"conflict:{call_id}:r{e['rev']}"
+            self.jobs.enqueue("slack.alert", {"key": key, "channel": f"@{DEALS[e['call']['deal']]['owner']}",
+                                              "text": f"{e['call']['title']} was not synced. {err}. Pick which value to keep."}, key=f"slack:{key}")
+            return {"stopped": str(err)}
         tasks = [{"text": i["text"], "owner": i["owner"], "due": i["due"]} for i in acc if i["kind"] == "action" and i.get("owner")]
         reqs = crms.requests(crm, e["call"]["deal"], fields, RECORDED.get(call_id, {}).get("summary", ""), tasks, f"{call_id}-r{e['rev']}")
         self.s.put("syncs", call_id, {"call": call_id, "crm": crm, "by": user, "steps": done["steps"], "requests": reqs}, status="done")
@@ -407,16 +531,22 @@ class Service:
             self.s.put("calls", call_id, {k: v for k, v in row.items() if not k.startswith("_")}, status=st[self.desk.calls[call_id]["status"]])
 
     # ---------- operations ----------
+    @atomic
     def error_action(self, who, job_id, what):
         self._need(who, "errors.manage", f"job:{job_id}")
         getattr(self.jobs, what)(job_id, who)
         return self.jobs.get(job_id)
 
+    @atomic
     def update_setting(self, who, key, value):
         self._need(who, "settings.edit", key)
         if key not in DEFAULT_SETTINGS:
             raise KeyError(key)
-        if key == "crm" and value not in crms.CRMS:
+        if key in SECRETS and not (isinstance(value, str) and 16 <= len(value) <= 200):
+            raise ValueError(f"{key} must be 16 to 200 characters")
+        if key == "alert_channel" and not (isinstance(value, str) and re.fullmatch(r"#[a-z0-9_-]{1,79}", value)):
+            raise ValueError("alert_channel looks like #deal-desk")
+        if key == "crm" and not (isinstance(value, str) and value in crms.CRMS):
             raise ValueError(f"crm is one of {sorted(crms.CRMS)}")
         if key in LIMITS:
             lo, hi = LIMITS[key]
@@ -443,7 +573,8 @@ class Service:
                 if it["kind"] == "crm" and it["field"] == "amount" and it["state"] in ("proposed", "awaiting_manager"):
                     yield cid, e, it
 
-    def threshold_preview(self, pct):
+    @atomic
+    def threshold_preview(self, pct, who=None):
         """What-if: which open amount changes would need the manager at another threshold, before anyone changes it."""
         lo, hi = LIMITS["manager_amount_change_pct"]
         if not lo <= int(pct) <= hi:
@@ -451,7 +582,7 @@ class Service:
         out = []
         for cid, e, it in self._open_amounts():
             deal = self.desk.crm.get(e["call"]["deal"])
-            if not deal.get("amount") or it["to"] is None:
+            if not deal.get("amount") or it["to"] is None or (who and not self._sees(who, e["call"]["deal"])):
                 continue
             change = round(100 * (it["to"] - deal["amount"]) / deal["amount"])
             out.append({"item": it["id"], "call": cid, "company": deal["company"], "from": deal["amount"], "to": it["to"], "change_pct": change,
@@ -474,31 +605,36 @@ class Service:
         return changed
 
     # ---------- finding things ----------
+    @atomic
     def list_calls(self, who, status=None, deal=None, q=None, limit=25, offset=0):
         self._need(who, "read", "calls")
         ql = (q or "").lower()
 
         def where(r):
             company = DEALS[r["deal"]]["company"].lower()
-            return (not deal or r["deal"] == deal) and (not ql or ql in r["title"].lower() or ql in company)
+            return self._sees(who, r["deal"], r["id"]) and (not deal or r["deal"] == deal) and (not ql or ql in r["title"].lower() or ql in company)
         p = self.s.page("calls", status=status, where=where, limit=max(1, min(int(limit), 100)), offset=max(0, int(offset)))
         p["items"] = [dict(_clean(r), status=r["_status"]) for r in p["items"]]
         return p
 
+    @atomic
     def call_detail(self, who, call_id):
         self._need(who, "read", f"call:{call_id}")
         row = self.s.get("calls", call_id)
-        if row is None:
+        if row is None or not self._sees(who, row["deal"], call_id):      # the same answer either way, so an id reveals nothing
             raise KeyError(call_id)
         e = self.desk.calls.get(call_id)
         return {"call": dict(_clean(row), status=row["_status"]), "review": e and {k: e[k] for k in ("status", "items", "rev", "synced", "redacted")},
                 "lines": e and e.get("lines"), "stats": e and e.get("stats"), "version": e and self.version(call_id)}
 
+    @atomic
     def search(self, who, q, speaker=None, deal=None, limit=30):
         self._need(who, "read", "search")
         if speaker not in (None, "customer", "team"):
             raise ValueError("speaker is customer or team")
-        return SEARCH.search(list(self.desk.calls.values()), q, who=speaker, deal=deal, limit=limit)
+        if len(q) > 200:
+            raise ValueError("a question is up to 200 characters")
+        return SEARCH.search([e for i, e in self.desk.calls.items() if self._sees(who, e["call"]["deal"], i)], q, who=speaker, deal=deal, limit=limit)
 
     # ---------- deal risk ----------
     def assess(self, day=None):
@@ -508,10 +644,12 @@ class Service:
             by.setdefault(e["call"]["deal"], []).append(e)
         return [risk.assess(d, self.desk.crm.get(d), es, day) for d, es in sorted(by.items())]
 
+    @atomic
     def risks(self, who):
         self._need(who, "read", "risks")
-        return sorted([_clean(r) | {"level": r["_status"]} for r in self.s.list("risks")], key=lambda r: -r["score"])
+        return sorted([dict(_clean(r), level=r["_status"]) for r in self.s.list("risks") if self._sees(who, r["deal"])], key=lambda r: -r["score"])
 
+    @atomic
     def run_risk_watch(self, who, day=None):
         self._need(who, "risk.run", "risk")
         day = day or self.today()
@@ -559,20 +697,24 @@ class Service:
             sent += 1
         return {"digests": sent}
 
+    @atomic
     def schedule(self):
-        """The worker's tick: the risk watch once a day, the digest on Mondays (each idempotent per day or week)."""
+        """The worker's tick: a heartbeat for /api/ready, the risk watch once a day, the digest on Mondays (each idempotent per day or week)."""
         now = datetime.fromtimestamp(self.s.clock(), timezone.utc)
         day = now.strftime("%Y-%m-%d")
+        self.s.set_setting("worker_seen_at", self.s.clock())
         self.jobs.enqueue("risk.watch", {"day": day}, key=f"risk:{day}")
         if now.weekday() == 0:
             week = now.strftime("%G-W%V")
             self.jobs.enqueue("digest.weekly", {"week": week}, key=f"digest:{week}", delay=60)
 
     # ---------- outgoing webhooks, keys, exports ----------
+    @atomic
     def subscribe(self, who, url, events):
         self._need(who, "webhooks.manage", "webhooks")
-        if not url.startswith("https://"):
-            raise ValueError("webhook URLs must use https")
+        egress.check_url(url)
+        if not isinstance(events, list):
+            raise ValueError("events is a list")
         bad = [e for e in events if e not in EVENTS]
         if bad or not events:
             raise ValueError(f"unknown events {bad}; choose from {list(EVENTS)}")
@@ -582,6 +724,7 @@ class Service:
         self.audit.record(who, "webhook.subscribed", f"subscription:{cur.lastrowid}", {"url": url, "events": sorted(events)}, role=self._role(who))
         return {"id": cur.lastrowid, "url": url, "events": sorted(events), "secret": secret}
 
+    @atomic
     def unsubscribe(self, who, sub_id):
         self._need(who, "webhooks.manage", "webhooks")
         if self.s.x("UPDATE subscriptions SET disabled_at=? WHERE id=? AND disabled_at IS NULL", (self.s.clock(), sub_id)).rowcount != 1:
@@ -598,18 +741,23 @@ class Service:
                 self.jobs.enqueue("webhook.deliver", {"sub": sub["id"], "event": event, "id": eid, "data": data},
                                   key=f"wh:{sub['id']}:{eid}", max_attempts=5)
 
+    @atomic
     def create_key(self, who, user, label):
         self._need(who, "keys.manage", "keys")
+        if user not in USERS or not isinstance(label, str) or len(label) > 80:
+            raise ValueError("a key needs a known user and a label of up to 80 characters")
         k = self.keys.create(user, label, who)
         self.audit.record(who, "key.created", f"key:{k['id']}", {"user": user, "label": label}, role=self._role(who))
         return k
 
+    @atomic
     def revoke_key(self, who, key_id):
         self._need(who, "keys.manage", "keys")
         if not self.keys.revoke(key_id):
             raise KeyError(key_id)
         self.audit.record(who, "key.revoked", f"key:{key_id}", {}, role=self._role(who))
 
+    @atomic
     def export_csv(self, who, what):
         self._need(who, "export", f"export:{what}")
         if what == "calls":
@@ -631,7 +779,7 @@ class Service:
         if rows:
             w = csv.DictWriter(buf, fieldnames=list(rows[0]))
             w.writeheader()
-            w.writerows(rows)
+            w.writerows([{k: csv_cell(v) for k, v in r.items()} for r in rows])
         return buf.getvalue()
 
     def integrations(self):
@@ -703,7 +851,7 @@ def demo_run(path=":memory:"):
     zoom("C-103")
     ff("C-104")
     zoom("C-107")
-    svc.webhook("Google Meet", {"Authorization": "Bearer demo-oidc-token"}, json.dumps({"call": "C-106"}).encode())
+    svc.webhook("Google Meet", {"Authorization": "Bearer " + oidc.demo_issuer().token(DEMO_AUDIENCE, DEMO_PUSHER, clock[0])}, json.dumps({"call": "C-106"}).encode())
     ff("C-108")
     zoom("C-109")
     try:

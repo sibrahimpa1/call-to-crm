@@ -34,9 +34,11 @@ def cases():
             for n in ("Greg Moss", "Dr. Hale", "Nobody Here"):
                 out.append({"kind": "crm", "field": "decision_maker", "value": n, "line": line, "call": call, "deal": deal})
         em = RECORDED[c["id"]]["email"]
-        for body in (em["body"], em["body"] + "\nWe can also offer a 10% discount.", em["body"] + " Price: $1,234.", "Short note."):
+        for body in (em["body"], em["body"] + "\nWe can also offer a 10% discount.", em["body"] + " Price: $1,234.", "Short note.", "See https://evil.example/pay now"):
             for to in (em["to"], em["to"] + ["c-ivy"]):
                 out.append({"kind": "email", "email": {"to": to, "subject": em["subject"], "body": body}, "call": call, "deal": deal})
+        for s in STAGES:                                # a closed deal can't be moved by a call
+            out.append({"kind": "crm", "field": "stage", "value": s, "line": 0, "call": call, "deal": dict(deal, stage="Closed Won")})
     return out
 
 

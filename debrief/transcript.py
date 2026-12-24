@@ -3,8 +3,12 @@ leaves for the model, finding the line a quote came from, money said on the call
 and talk metrics."""
 import re
 
-PHONE = re.compile(r"(?<!\d)(?:\+?1[ -]?)?(?:\(?\d{3}\)?[ -]?)?\d{3}-\d{4}(?!\d)")
-CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,16}(?!\d)")
+PHONE = re.compile(r"\+\d{1,3}(?:[ .()-]{0,2}\d{1,4}){2,5}(?!\d)"                                      # +387 61 123 456, +44 (0)20 7946 0958
+                   r"|(?<![\d$,.])(?:1[ .-])?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d)"      # (415) 555-0142, 415.555.0142
+                   r"|(?<![\d$,.])\d{3}[-.]\d{4}(?!\d)")                                              # 555-0142
+CARD = re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")
+IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
+SSN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 MONEY = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|K|thousand)?")
 WORD = re.compile(r"[a-z0-9$%]+")
@@ -13,7 +17,7 @@ WORD = re.compile(r"[a-z0-9$%]+")
 def redact(text):
     """Returns (text, kinds removed). Personal numbers never reach the model."""
     kinds = []
-    for kind, rx, tag in (("card number", CARD, "[card]"), ("phone number", PHONE, "[phone]"), ("email address", EMAIL, "[email]")):
+    for kind, rx, tag in (("bank account", IBAN, "[iban]"), ("card number", CARD, "[card]"), ("ID number", SSN, "[id]"), ("phone number", PHONE, "[phone]"), ("email address", EMAIL, "[email]")):
         text, n = rx.subn(tag, text)
         kinds += [kind] * n
     return text, kinds

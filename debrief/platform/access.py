@@ -2,8 +2,8 @@
 
 API keys are shown once, stored as a SHA-256 hash and can be revoked; each key acts as one user, so the
 same role checks apply to a script (the website form, a CRM) as to a person. Rate limits are a token
-bucket per caller. Recorders retry webhooks: an event is accepted once per id (the platform's delivery id when it
-sends one, otherwise a hash of the signed body), so a retry is recorded and ignored.
+bucket per caller. Recorders retry webhooks: an event is accepted once per signed body, so a retry is
+recorded and ignored.
 Outgoing webhooks are signed with HMAC-SHA256 over "<timestamp>.<body>" so a receiver can check them."""
 import hashlib
 import hmac
@@ -46,8 +46,15 @@ class RateLimit:
     def __init__(self, clock, per_minute=120):
         self.clock, self.per_minute, self.buckets = clock, per_minute, {}
 
+    def left(self, who):
+        """Whole tokens the caller has now, without taking one."""
+        tokens, at = self.buckets.get(who, (float(self.per_minute), self.clock()))
+        return int(min(float(self.per_minute), tokens + (self.clock() - at) * self.per_minute / 60.0))
+
     def take(self, who):
         now = self.clock()
+        if len(self.buckets) > 5000:                 # callers that have refilled need no bucket
+            self.buckets = {k: v for k, v in self.buckets.items() if now - v[1] < 60}
         tokens, at = self.buckets.get(who, (float(self.per_minute), now))
         tokens = min(float(self.per_minute), tokens + (now - at) * self.per_minute / 60.0)
         if tokens < 1:
@@ -61,12 +68,8 @@ def sign(secret, timestamp, body: bytes):
     return hmac.new(secret.encode(), str(timestamp).encode() + b"." + body, hashlib.sha256).hexdigest()
 
 
-def event_id(provider, headers, body: bytes):
-    """The platform's own delivery id when it sends one, otherwise a hash of the signed body."""
-    h = {k.lower(): v for k, v in headers.items()}
-    for k in ("x-zm-trace", "x-event-id", "ce-id"):
-        if h.get(k):
-            return h[k]
+def event_id(provider, body: bytes):
+    """A hash of the signed body. Delivery-id headers are not covered by the signature, so a replay could change them."""
     return hashlib.sha256(provider.encode() + b":" + body).hexdigest()[:24]
 
 

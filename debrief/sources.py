@@ -144,12 +144,17 @@ def fireflies_signature(secret: str, body: bytes) -> str:
     return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
+def _same(a: str, b: str) -> bool:
+    return hmac.compare_digest(a.encode(), b.encode("utf-8", "replace"))     # as bytes: a header may hold any character
+
+
 def verify(source: str, secret: str, headers: dict, body: bytes) -> bool:
+    """Zoom and Fireflies: an HMAC with a shared secret. Google Meet uses a signed token instead (platform/oidc.py)."""
+    if not secret:
+        return False
     h = {k.lower(): v for k, v in headers.items()}
     if source == "Zoom":
-        return hmac.compare_digest(zoom_signature(secret, h.get("x-zm-request-timestamp", ""), body), h.get("x-zm-signature", ""))
+        return _same(zoom_signature(secret, h.get("x-zm-request-timestamp", ""), body), h.get("x-zm-signature", ""))
     if source == "Fireflies":
-        return hmac.compare_digest(fireflies_signature(secret, body), h.get("x-hub-signature", ""))
-    if source == "Google Meet":
-        return h.get("authorization", "").startswith("Bearer ")   # Pub/Sub push: verify the OIDC token with Google's keys in live mode
+        return _same(fireflies_signature(secret, body), h.get("x-hub-signature", ""))
     raise KeyError(source)

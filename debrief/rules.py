@@ -13,11 +13,20 @@ MONTHS = [m.lower() for m in calendar.month_name if m]
 NUMS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "a": 1}
 GATED = ["discount", "hold the 2026 rate", "hold the rate", "price lock", "free month", "waive", "guarantee"]
 HEDGE = re.compile(r"\b(check|confirm|before i promise|can't promise|not sure)\b", re.I)
+LINK = re.compile(r"(?:https?://|www\.)[^\s<>]+", re.I)
 SIGNED = re.compile(r"\b(signed|sign it|go ahead|we agree|let's do it|ready to move forward)\b", re.I)
 
 
 def _d(s):
     return dt.date.fromisoformat(s[:10])
+
+
+def _date(y, m, d):
+    """None for a day that doesn't exist (February 30), so the phrase counts as too vague instead of failing the call."""
+    try:
+        return dt.date(y, m, d).isoformat()
+    except ValueError:
+        return None
 
 
 def _eom(y, m):
@@ -50,11 +59,11 @@ def resolve_date(phrase, ref):
     if "end of the month" in p or "end of this month" in p:
         return _eom(ref.year, ref.month).isoformat()
     for i, name in enumerate(MONTHS, 1):
-        if f" {name} " in p:
+        if f" {name} " in p and (name != "may" or re.search(r"\b(?:in|of|by|before|end of|until|mid) may\b|\bmay \d", p)):   # not "we may decide"
             y = ref.year + (i < ref.month)
             day = re.search(rf"(?:{name} (\d{{1,2}})(?:st|nd|rd|th)?|(\d{{1,2}})(?:st|nd|rd|th)? of {name})", p)
             if day:
-                return dt.date(y, i, int(day.group(1) or day.group(2))).isoformat()
+                return _date(y, i, int(day.group(1) or day.group(2)))
             if "end of" in p or "before" in p or "by" in p:
                 return _eom(y, i).isoformat()
             return None
@@ -63,7 +72,7 @@ def resolve_date(phrase, ref):
         d = int(m.group(1))
         y, mo = ref.year, ref.month if d > ref.day else ref.month % 12 + 1
         y += mo < ref.month
-        return dt.date(y, mo, d).isoformat()
+        return _date(y, mo, d)
     for i, name in enumerate(DAYS):
         if f" {name} " in p:
             if " next week " in p or f" next {name} " in p:   # "Tuesday next week", "next Tuesday": the week after this one
@@ -120,6 +129,8 @@ def check_crm(c, call, lines, deal, cfg=None):
         if value not in STAGES:
             problems.append({"level": "block", "text": f"“{value}” isn't a stage in this pipeline."})
         else:
+            if current in ("Closed Won", "Closed Lost") and value != current:
+                problems.append({"level": "block", "text": f"This deal is already {current}. Reopen it in the CRM first."})
             step = STAGES.index(value) - STAGES.index(current) if value not in ("Closed Lost",) else 1
             if step > cfg["max_forward_steps"]:
                 problems.append({"level": "block", "text": f"Skips {step - 1} stage{'s' if step > 2 else ''}: {current} can only move to {STAGES[STAGES.index(current) + 1]}."})
@@ -176,6 +187,8 @@ def check_email(e, call, lines, deal):
             hedged = j is not None and any(internal(ln["who"]) and HEDGE.search(ln["text"]) for ln in lines[j:j + 3])
             if j is None or hedged:
                 problems.append({"level": "block", "text": f"Promises “{term}”, which " + ("was asked for but not agreed on the call." if j is not None else "nobody discussed on the call.")})
+    for link in LINK.findall(e["body"]):
+        problems.append({"level": "block", "text": f"The email has a link, {link[:60]}. Add links yourself in the mailbox."})
     present = set(call["speakers"])
     for c in e["to"]:
         if c not in deal["contacts"]:

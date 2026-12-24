@@ -23,6 +23,7 @@ var DebriefRules = (function () {
     if (field === "stage") {
       if (S.indexOf(value) < 0) problems.push({ level: "block", text: "“" + value + "” isn't a stage in this pipeline." });
       else {
+        if ((current === "Closed Won" || current === "Closed Lost") && value !== current) problems.push({ level: "block", text: "This deal is already " + current + ". Reopen it in the CRM first." });
         var step = value === "Closed Lost" ? 1 : S.indexOf(value) - S.indexOf(current);
         if (step > R.max_forward_steps) problems.push({ level: "block", text: "Skips " + (step - 1) + " stage" + (step > 2 ? "s" : "") + ": " + current + " can only move to " + S[S.indexOf(current) + 1] + "." });
         if (R.manager_for_stage.indexOf(value) >= 0) {
@@ -59,6 +60,9 @@ var DebriefRules = (function () {
       var j = -1; lines.some(function (l, k) { if (l.text.toLowerCase().indexOf(term) >= 0) { j = k; return true; } });
       var hedged = j >= 0 && lines.slice(j, j + 3).some(function (l) { return D.team[l.who] && HEDGE.test(l.text); });
       if (j < 0 || hedged) problems.push({ level: "block", text: "Promises “" + term + "”, which " + (j >= 0 ? "was asked for but not agreed on the call." : "nobody discussed on the call.") });
+    });
+    (email.body.match(/(?:https?:\/\/|www\.)[^\s<>]+/gi) || []).forEach(function (link) {
+      problems.push({ level: "block", text: "The email has a link, " + link.slice(0, 60) + ". Add links yourself in the mailbox." });
     });
     email.to.forEach(function (c) {
       if (deal.contacts.indexOf(c) < 0) problems.push({ level: "block", text: nameOf(c, D) + " isn't a contact on this deal." });

@@ -1,7 +1,8 @@
 """Debrief's API (FastAPI). Start it with DEBRIEF_SERVICE=1 uvicorn debrief.api:app
 
-Callers send X-API-Key (a key made by the RevOps admin, acting as one user); with AUTH=keys unset, the
-demo also accepts X-User. Every caller has a rate limit (429 with Retry-After). Changes to a call's
+Callers send X-API-Key (a key made by the RevOps admin, acting as one user; the first one comes from
+`python -m debrief key lin`). With DEBRIEF_DEMO=1 the X-User header works too. Every caller has a rate
+limit (429 with Retry-After), and so has an address that keeps failing to sign in. Changes to a call's
 review take If-Match with the version from GET /api/calls/{id}; a stale version answers 409.
 
     POST /api/sources/{zoom|meet|fireflies}/events   signed webhooks (Zoom URL validation included)
@@ -15,20 +16,73 @@ review take If-Match with the version from GET /api/calls/{id}; a stale version 
     GET  /api/settings/preview/manager-threshold?pct= what-if before changing the threshold
     PUT  /api/settings/{key}, GET /api/errors, POST /api/errors/{job}/retry|drop
     GET|POST /api/webhooks, DELETE /api/webhooks/{id}, POST /api/keys, DELETE /api/keys/{id}
-    GET  /api/export/{calls|proposals|risks|audit}.csv, GET /api/audit, GET /api/logs, GET /api/health
+    GET  /api/export/{calls|proposals|risks|audit}.csv, GET /api/audit, GET /api/logs
+    GET  /api/health (is it up), GET /api/ready (database writable, worker alive)
 """
 import os
 
 try:
     from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
-    from fastapi.responses import PlainTextResponse
+    from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import JSONResponse, PlainTextResponse
 except ImportError:
     FastAPI = None
 
 from .desk import DeskError
+from .platform.access import RateLimit
 from .platform.auth import Forbidden
 from .platform.store import Conflict
 from .service import Service
+
+MAX_BODY = 1_000_000
+HEADERS = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
+           (b"cache-control", b"no-store"), (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")]
+
+
+class Edge:
+    """Outside everything else: refuses a body over the limit while it is being read (so a missing or false
+    Content-Length doesn't help) and adds the security headers to every answer."""
+
+    def __init__(self, app, max_body=MAX_BODY):
+        self.app, self.max_body = app, max_body
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        started = False
+
+        async def out(m):
+            nonlocal started
+            if m["type"] == "http.response.start":
+                started = True
+                m = dict(m, headers=list(m.get("headers", [])) + HEADERS)
+            await send(m)
+
+        async def too_big():
+            await out({"type": "http.response.start", "status": 413, "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.body", "body": b'{"detail":"The request is too large."}'})
+
+        chunks, size, more = [], 0, True
+        while more:
+            m = await receive()
+            if m["type"] != "http.request":
+                return
+            chunks.append(m.get("body", b""))
+            size += len(chunks[-1])
+            more = m.get("more_body", False)
+            if size > self.max_body:
+                return await too_big()
+        body, sent = b"".join(chunks), False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, out)
+
 
 SRC = {"zoom": "Zoom", "meet": "Google Meet", "fireflies": "Fireflies", "gong": "Gong"}
 
@@ -36,13 +90,25 @@ SRC = {"zoom": "Zoom", "meet": "Google Meet", "fireflies": "Fireflies", "gong": 
 def make_app(svc=None):
     from .platform.logs import RECENT
 
-    svc = svc or Service(allow_user_header=os.environ.get("AUTH") != "keys")
-    app = FastAPI(title="Debrief API", version="3.0")
+    svc = svc or Service(allow_user_header=demo_mode(), demo=demo_mode())
+    docs = {} if svc.allow_user_header else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(title="Debrief API", version="4.0", **docs)
+    app.add_middleware(Edge)
+    failures = RateLimit(svc.s.clock, per_minute=30)          # refused sign-ins and webhooks, per address
 
-    def identity(x_api_key: str = Header(None), x_user: str = Header(None)):
+    def address(request):
+        return request.client.host if request.client else "unknown"
+
+    def slow_down(request):
+        if failures.left(address(request)) < 1:
+            raise HTTPException(429, "Too many failed attempts.", headers={"Retry-After": "60"})
+
+    def identity(request: Request, x_api_key: str = Header(None), x_user: str = Header(None)):
+        slow_down(request)
         who = svc.keys.verify(x_api_key) if x_api_key else (x_user if svc.allow_user_header else None)
         if not who or who not in svc.roles.users:
-            raise HTTPException(401, "Send X-API-Key (or X-User in demo mode).")
+            failures.take(address(request))
+            raise HTTPException(401, "Send a valid X-API-Key.")
         wait = svc.limits.take(who)
         if wait:
             raise HTTPException(429, "Too many requests.", headers={"Retry-After": str(max(1, int(wait + 0.99)))})
@@ -63,25 +129,51 @@ def make_app(svc=None):
             raise HTTPException(422, str(e))
 
     def version(if_match):
-        return int(if_match.strip('"W/')) if if_match else None
+        if not if_match:
+            return None
+        raw = if_match.strip().replace("W/", "", 1).strip('"')
+        if not raw.isdigit() or len(raw) > 12:
+            raise HTTPException(400, "If-Match is the version number from GET /api/calls/{id}.")
+        return int(raw)
 
     def read(who):
         guard(svc.roles.require, who, "read")
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "jobs": svc.jobs.counts(), "audit": svc.audit.verify(), "crm": svc.s.setting("crm"), "schema": svc.s.schema_version()}
+        return {"ok": True, "jobs": svc.jobs.counts(), "crm": svc.s.setting("crm"), "schema": svc.s.schema_version()}
+
+    @app.get("/api/ready")
+    def ready():
+        """Can this copy take work: the database accepts a write, and a worker has ticked in the last two minutes."""
+        checks = {"database": False, "worker": False}
+        try:
+            with svc.s.tx():
+                svc.s.set_setting("ready_probe", svc.s.clock())
+            checks["database"] = True
+            checks["worker"] = svc.s.clock() - (svc.s.setting("worker_seen_at") or 0) < 120
+        except Exception:  # noqa: BLE001 - not ready, whatever the reason
+            pass
+        return JSONResponse({"ready": all(checks.values()), "checks": checks}, 200 if all(checks.values()) else 503)
 
     @app.post("/api/sources/{source}/events")
     async def events(source: str, request: Request):
         if source not in SRC or source == "gong":
             raise HTTPException(404, "Unknown source.")
-        try:
-            r = svc.webhook(SRC[source], dict(request.headers), await request.body())
-        except PermissionError as e:
-            raise HTTPException(401, f"Rejected: {e}.")
-        svc.jobs.run_due()
-        return r
+        slow_down(request)
+        body, headers = await request.body(), dict(request.headers)
+
+        def take():
+            try:
+                r = svc.webhook(SRC[source], headers, body)
+            except PermissionError:
+                failures.take(address(request))
+                raise HTTPException(401, "Rejected.")            # the reason is in the webhook log, not in the answer
+            except ValueError as e:
+                raise HTTPException(400, f"Rejected: {e}.")
+            svc.jobs.run_due()
+            return r
+        return await run_in_threadpool(take)
 
     @app.post("/api/sources/gong/poll/{call_id}")
     def gong(call_id: str, who: str = Depends(identity)):
@@ -127,8 +219,8 @@ def make_app(svc=None):
         return guard(svc.edit, who, item_id, body, version(if_match))
 
     @app.post("/api/calls/{call_id}/sync")
-    def sync(call_id: str, who: str = Depends(identity)):
-        r = guard(svc.request_sync, who, call_id)
+    def sync(call_id: str, who: str = Depends(identity), if_match: str = Header(None)):
+        r = guard(svc.request_sync, who, call_id, version(if_match))
         svc.jobs.run_due()
         return r
 
@@ -149,7 +241,7 @@ def make_app(svc=None):
     @app.get("/api/settings/preview/manager-threshold")
     def preview(pct: int, who: str = Depends(identity)):
         read(who)
-        return guard(svc.threshold_preview, pct)
+        return guard(svc.threshold_preview, pct, who)
 
     @app.put("/api/settings/{key}")
     def setting(key: str, body: dict = Body(...), who: str = Depends(identity)):
@@ -157,7 +249,7 @@ def make_app(svc=None):
 
     @app.get("/api/errors")
     def errors(who: str = Depends(identity)):
-        read(who)
+        guard(svc.roles.require, who, "audit.read")
         return svc.jobs.list("dead")
 
     @app.post("/api/errors/{job_id}/{what}")
@@ -194,7 +286,7 @@ def make_app(svc=None):
 
     @app.get("/api/audit")
     def audit(who: str = Depends(identity)):
-        read(who)
+        guard(svc.roles.require, who, "audit.read")
         return {"verify": svc.audit.verify(), "entries": svc.audit.entries()}
 
     @app.get("/api/logs")
@@ -206,6 +298,11 @@ def make_app(svc=None):
     return app
 
 
+def demo_mode():
+    """Header sign-in, demo secrets and the API docs exist only when someone asks for them."""
+    return os.environ.get("DEBRIEF_DEMO") == "1" and os.environ.get("AUTH") != "keys"
+
+
 def _service():
     import sys
 
@@ -213,7 +310,7 @@ def _service():
     from .platform.store import Store
 
     logs.setup(stream=sys.stdout)
-    return make_app(Service(Store(os.environ.get("DEBRIEF_DB", "var/debrief.db")), allow_user_header=os.environ.get("AUTH") != "keys"))
+    return make_app(Service(Store(os.environ.get("DEBRIEF_DB", "var/debrief.db")), allow_user_header=demo_mode(), demo=demo_mode()))
 
 
 app = _service() if FastAPI and os.environ.get("DEBRIEF_SERVICE") == "1" else None

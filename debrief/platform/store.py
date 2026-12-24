@@ -6,6 +6,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 
 MIGRATIONS = [
     (1, [
@@ -41,6 +42,10 @@ MIGRATIONS = [
         "CREATE INDEX IF NOT EXISTS records_updated ON records (collection, updated_at)",
         "DROP TABLE IF EXISTS schema_version",
     ]),
+    (4, [  # a job claimed by a process that died is picked up again when its lease runs out
+        "ALTER TABLE jobs ADD COLUMN lease_until REAL",
+        "CREATE INDEX IF NOT EXISTS jobs_lease ON jobs (status, lease_until)",
+    ]),
 ]
 
 
@@ -53,11 +58,11 @@ class Store:
         self.path, self.clock = path, clock
         if path != ":memory:":
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=20)
         self.db.row_factory = sqlite3.Row
         if path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
-        self.lock = threading.RLock()
+        self.lock, self.depth = threading.RLock(), 0
         self.migrate()
 
     def migrate(self):
@@ -69,7 +74,10 @@ class Store:
             for version, statements in MIGRATIONS:
                 if version in done:
                     continue
-                self.db.execute("BEGIN")
+                self.db.execute("BEGIN IMMEDIATE")
+                if self.db.execute("SELECT 1 FROM migrations WHERE version=?", (version,)).fetchone():
+                    self.db.execute("ROLLBACK")      # the other process got there first
+                    continue
                 try:
                     for sql in statements:
                         self.db.execute(sql)
@@ -81,6 +89,34 @@ class Store:
                 applied.append(version)
             return applied
 
+    @contextmanager
+    def tx(self):
+        """One write transaction. BEGIN IMMEDIATE takes SQLite's write lock first, so the API and the worker
+        (two processes on one file) never interleave a read and the write that depends on it. Nests."""
+        with self.lock:
+            if self.depth:
+                self.depth += 1
+                try:
+                    yield
+                finally:
+                    self.depth -= 1
+                return
+            self.db.execute("BEGIN IMMEDIATE")
+            self.depth = 1
+            try:
+                yield
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            else:
+                self.db.execute("COMMIT")
+            finally:
+                self.depth = 0
+
+    def data_version(self):
+        """Changes when another connection has written to the file."""
+        return self.x("PRAGMA data_version").fetchone()[0]
+
     def schema_version(self):
         return self.x("SELECT MAX(version) FROM migrations").fetchone()[0]
 
@@ -91,7 +127,7 @@ class Store:
     # records
     def put(self, collection, id, data, status=None, expect_version=None):
         now = self.clock()
-        with self.lock:
+        with self.tx():
             row = self.db.execute("SELECT version FROM records WHERE collection=? AND id=?", (collection, id)).fetchone()
             if row is None:
                 self.db.execute("INSERT INTO records VALUES (?,?,?,?,1,?,?)", (collection, id, status, json.dumps(data), now, now))

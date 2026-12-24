@@ -1,4 +1,4 @@
-"""python -m debrief demo | eval | site | service-demo | worker [--once]"""
+"""python -m debrief demo | eval | site | service-demo | worker [--once] | key USER [LABEL]"""
 import json
 import sys
 
@@ -42,6 +42,25 @@ def demo():
     return 0 if e["ok"] else 1
 
 
+def work(svc, every=30):
+    """Tick until told to stop. A stop signal lets the job in hand finish; a failed tick is logged and the next one runs."""
+    import logging
+    import signal
+    import threading
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    while not stop.is_set():
+        try:
+            svc.schedule()
+            while not stop.is_set() and svc.jobs.run_due(limit=1):
+                pass
+        except Exception:  # noqa: BLE001 - a locked database or a full disk must not end the worker
+            logging.getLogger("debrief").exception("worker tick failed")
+        stop.wait(every)
+    return 0
+
+
 def main(argv):
     cmd = argv[0] if argv else "demo"
     if cmd == "demo":
@@ -59,22 +78,26 @@ def main(argv):
             print(f"slack {m['channel']}: {m['text'][:110]}")
         print("webhook deliveries:", len(svc.adapters["webhooks"].calls), "audit chain ok:", svc.audit.verify()["ok"])
         return 0
-    if cmd == "worker":
+    if cmd in ("worker", "key"):
         import os
-        import time as _t
 
+        from .api import demo_mode
         from .platform import logs
         from .platform.store import Store
-        from .service import Service
+        from .service import USERS, Service
+        svc = Service(Store(os.environ.get("DEBRIEF_DB", "var/debrief.db")), demo=demo_mode())
+        if cmd == "key":
+            if len(argv) < 2 or argv[1] not in USERS:
+                print("users: " + ", ".join(USERS))
+                return 2
+            print(svc.create_key("lin", argv[1], " ".join(argv[2:]) or "command line")["key"])
+            return 0
         logs.setup()
-        svc = Service(Store(os.environ.get("DEBRIEF_DB", "var/debrief.db")))
-        while True:
+        if "--once" in argv:
             svc.schedule()
-            done = svc.jobs.run_due()
-            if "--once" in argv:
-                print(json.dumps({"ran": len(done), "jobs": svc.jobs.counts()}))
-                return 0
-            _t.sleep(30)
+            print(json.dumps({"ran": len(svc.jobs.run_due()), "jobs": svc.jobs.counts()}))
+            return 0
+        return work(svc)
     if cmd == "site":
         from . import sitebuild
         print("wrote", sitebuild.build())

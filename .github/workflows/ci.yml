@@ -3,8 +3,11 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
 jobs:
   test:
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -15,11 +18,11 @@ jobs:
             python: "3.12"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "20"
       - run: pip install -r requirements.txt
@@ -32,9 +35,24 @@ jobs:
       - name: Service week (risk watch, alerts, webhooks)
         run: python -m debrief service-demo
       - name: Worker tick
-        run: DEBRIEF_DB=/tmp/worker.db python -m debrief worker --once
+        run: DEBRIEF_DEMO=1 DEBRIEF_DB=/tmp/worker.db python -m debrief worker --once
       - name: Live demo page is up to date
         run: |
           cp site/index.html /tmp/site.html
           python -m debrief site
           diff -q /tmp/site.html site/index.html
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Image builds, runs without root and answers
+        run: |
+          docker build -q -t debrief .
+          test "$(docker run --rm debrief id -u)" = 10001
+          docker run -d --name d --read-only --tmpfs /tmp -v data:/app/var -p 127.0.0.1:8002:8000 debrief
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8002/api/health && break; sleep 1; done
+          curl -fs http://127.0.0.1:8002/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-User: lin' http://127.0.0.1:8002/api/calls)" = 401
+          key=$(docker exec d python -m debrief key lin)
+          curl -fs -H "X-API-Key: $key" http://127.0.0.1:8002/api/calls

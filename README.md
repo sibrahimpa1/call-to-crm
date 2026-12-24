@@ -52,7 +52,7 @@ Python 3.9+ with the standard library. The tests also use Node.js, to check that
 | Platform | How a call arrives | Format Debrief parses | Check before anything runs |
 |---|---|---|---|
 | Zoom | `recording.completed`, then `recording.transcript_completed` webhooks | WebVTT, "Name: text" cues | `x-zm-signature` (v0 HMAC-SHA256 of `v0:{timestamp}:{body}`), plus the plainToken URL validation |
-| Google Meet | Workspace Events on Pub/Sub (push) | Meet REST `transcriptEntries` tied to participants | Pub/Sub OIDC bearer token |
+| Google Meet | Workspace Events on Pub/Sub (push) | Meet REST `transcriptEntries` tied to participants | Pub/Sub bearer token: RS256 signature, audience, sender and expiry |
 | Gong | Polled: `/v2/calls/transcript` and `/v2/calls/extensive` | Monologues per `speakerId`, parties marked Internal or External | API key pair |
 | Fireflies | Webhook, then the GraphQL `transcript` query | Sentences with speaker names | `x-hub-signature` (HMAC-SHA256 of the body) |
 
@@ -69,13 +69,16 @@ The same approved changes go to HubSpot, Pipedrive or Salesforce. One table per 
 - **Reviews survive a restart.** Every proposal, edit and decision is saved after each change and loaded back on start. Changes take `If-Match` with the call's version; a stale one answers 409.
 - **Incoming webhooks** are checked by signature, Zoom's timestamp must be within a window (five minutes by default), and each event id is handled once.
 - **Outgoing webhooks** (`call.ready`, `item.awaiting_manager`, `sync.done`, `deal.at_risk`) are signed: `X-Debrief-Signature` is HMAC-SHA256 of `timestamp.body` with the subscription's secret, and deliveries retry.
-- **API keys** are made by RevOps, shown once, stored as a hash and revocable; each acts as one person. `AUTH=keys` turns off the demo's `X-User` header. Every caller has a rate limit (429 with `Retry-After`).
+- **The API and the worker share one database safely.** Every operation is one transaction that first loads what the other process saved. A job carries a lease: if its worker dies, another picks it up, and what the first one wrote was rolled back.
+- **The sync never overwrites someone else's change.** If a field moved in the CRM after the review, the sync stops, the proposal opens again as a conflict and the owner is told.
+- **Outgoing webhook URLs** must be https to a public host. At delivery the host is resolved once, every answer must be a public address, and the connection goes to that address; redirects are not followed.
+- **API keys** are made by RevOps, shown once, stored as a hash and revocable; each acts as one person. Every caller has a rate limit (429 with `Retry-After`).
 - **Settings have limits** (the manager threshold 5 to 100%, the webhook window, attempts, rate), and changing the threshold re-checks every open call; `GET /api/settings/preview/manager-threshold?pct=` shows the effect first.
 - **Migrations** are ordered and recorded; **exports** (calls, proposals, risks, audit) are CSV for the sales manager and RevOps, and each one is audited.
 
 | Role | Review and sync calls | Approve big changes | Confirm consent | Error queue | Settings | Read |
 |---|---|---|---|---|---|---|
-| Rep (own deals only) | yes | | yes | | | yes |
+| Rep (own deals only) | yes | | yes | | | own deals and calls they were on |
 | Sales manager | yes | yes | yes | | | yes |
 | RevOps admin | | | | yes | yes, plus keys and webhooks | yes |
 | Viewer | | | | | | yes |
@@ -100,14 +103,16 @@ The sales manager and RevOps can run the risk watch by hand and export CSV.
 | `GET/POST /api/webhooks`, `DELETE /api/webhooks/{id}` | Outgoing webhook subscriptions |
 | `POST /api/keys`, `DELETE /api/keys/{id}` | API keys |
 | `GET /api/export/{calls,proposals,risks,audit}.csv` | Exports |
-| `GET /api/audit`, `GET /api/logs`, `GET /api/health` | Audit trail, recent logs, adapters and job counts |
+| `GET /api/audit`, `GET /api/logs` | Audit trail and recent logs (not for reps) |
+| `GET /api/health`, `GET /api/ready` | Is it up; is the database writable and the worker alive |
 
-Callers send `X-API-Key`; the demo also accepts `X-User` unless `AUTH=keys` is set.
+Callers send `X-API-Key`. The first key comes from the command line: `python -m debrief key lin`. Only `DEBRIEF_DEMO=1` turns on the `X-User` header, the published demo secrets and `/docs`.
 
 ```bash
 pip install -r requirements.txt
-DEBRIEF_SERVICE=1 uvicorn debrief.api:app --reload
-docker compose up    # the API on port 8002 and the worker, data in ./var
+DEBRIEF_DEMO=1 DEBRIEF_SERVICE=1 uvicorn debrief.api:app --reload
+docker compose up    # the API on 127.0.0.1:8002 and the worker
+docker compose exec debrief python -m debrief key lin
 ```
 
 ## How it works

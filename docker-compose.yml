@@ -1,20 +1,27 @@
+x-app: &app
+  build: .
+  env_file:
+    - path: .env.example
+      required: true
+    - path: .env
+      required: false
+  volumes: ["data:/app/var"]
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
 services:
   debrief:
-    build: .
-    ports: ["8002:8000"]
-    env_file:
-      - path: .env.example
-        required: true
-      - path: .env
-        required: false
-    volumes: ["./var:/app/var"]
+    <<: *app
+    ports: ["127.0.0.1:8002:8000"]
   worker:
-    build: .
+    <<: *app
     command: ["python", "-m", "debrief", "worker"]
-    env_file:
-      - path: .env.example
-        required: true
-      - path: .env
-        required: false
-    volumes: ["./var:/app/var"]
+    healthcheck: {disable: true}
+    stop_grace_period: 30s
     depends_on: [debrief]
+
+volumes:
+  data:
